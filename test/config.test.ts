@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_INSTRUMENTAL_TEXT,
+  LYRIC_DELAY_MAX,
+  LYRIC_DELAY_MIN,
+  normalizeConfig,
+  validateConfigPatch,
+  type AppConfig,
+} from '../src/config.ts';
+import { defaultDataDir, Store, type SpotifyTokens } from '../src/store.ts';
+import { makeTempDir } from './helpers.ts';
+
+const DISCORD_ID = '123456789012345678';
+const SPOTIFY_ID = '0123456789abcdef0123456789abcdef';
+
+test('DEFAULT_CONFIG has sensible defaults', () => {
+  assert.deepEqual(DEFAULT_CONFIG, {
+    discordClientId: '',
+    spotifyClientId: '',
+    showWhenPaused: true,
+    listenButton: true,
+    links: true,
+    instrumentalText: '♪ ♪',
+    lyricDelayMs: 0,
+  });
+});
+
+test('normalizeConfig falls back to defaults for missing or broken data', () => {
+  for (const raw of [null, undefined, 'text', 42, []]) {
+    assert.deepEqual(normalizeConfig(raw), DEFAULT_CONFIG);
+  }
+
+  const cleaned = normalizeConfig({
+    discordClientId: `  ${DISCORD_ID}  `,
+    spotifyClientId: SPOTIFY_ID.toUpperCase(),
+    showWhenPaused: 'yes',
+    listenButton: false,
+    links: 0,
+    instrumentalText: '   ',
+    lyricDelayMs: Number.NaN,
+  });
+  assert.deepEqual(cleaned, {
+    discordClientId: DISCORD_ID,
+    spotifyClientId: SPOTIFY_ID,
+    showWhenPaused: true,
+    listenButton: false,
+    links: true,
+    instrumentalText: DEFAULT_INSTRUMENTAL_TEXT,
+    lyricDelayMs: 0,
+  });
+});
+
+test('normalizeConfig rejects malformed IDs and clamps the rest', () => {
+  assert.equal(normalizeConfig({ discordClientId: 'not-an-id' }).discordClientId, '');
+  assert.equal(normalizeConfig({ discordClientId: '123' }).discordClientId, '');
+  assert.equal(normalizeConfig({ spotifyClientId: 'xyz' }).spotifyClientId, '');
+
+  const clamped = normalizeConfig({
+    instrumentalText: `  ${'x'.repeat(200)}  `,
+    lyricDelayMs: 99_999,
+  });
+  assert.equal(Array.from(clamped.instrumentalText).length, 128);
+  assert.equal(clamped.lyricDelayMs, LYRIC_DELAY_MAX);
+
+  assert.equal(normalizeConfig({ lyricDelayMs: -99_999 }).lyricDelayMs, LYRIC_DELAY_MIN);
+  assert.equal(normalizeConfig({ lyricDelayMs: -42.6 }).lyricDelayMs, -43);
+  assert.equal(normalizeConfig({ instrumentalText: '  la la  ' }).instrumentalText, 'la la');
+});
+
+test('validateConfigPatch accepts a full, valid update', () => {
+  const patch = validateConfigPatch({
+    discordClientId: ` ${DISCORD_ID} `,
+    spotifyClientId: SPOTIFY_ID.toUpperCase(),
+    showWhenPaused: false,
+    listenButton: false,
+    links: false,
+    instrumentalText: '  ~ ~  ',
+    lyricDelayMs: 250,
+  });
+  assert.deepEqual(patch, {
+    discordClientId: DISCORD_ID,
+    spotifyClientId: SPOTIFY_ID,
+    showWhenPaused: false,
+    listenButton: false,
+    links: false,
+    instrumentalText: '~ ~',
+    lyricDelayMs: 250,
+  });
+});
+
+test('validateConfigPatch allows clearing IDs and resetting the instrumental text', () => {
+  assert.deepEqual(validateConfigPatch({ discordClientId: '', spotifyClientId: '   ' }), {
+    discordClientId: '',
+    spotifyClientId: '',
+  });
+  assert.deepEqual(validateConfigPatch({ instrumentalText: '   ' }), { instrumentalText: DEFAULT_INSTRUMENTAL_TEXT });
+  assert.deepEqual(validateConfigPatch({}), {});
+});
+
+test('validateConfigPatch produces friendly errors for bad input', () => {
+  assert.throws(() => validateConfigPatch(null), /JSON object/);
+  assert.throws(() => validateConfigPatch([]), /JSON object/);
+  assert.throws(() => validateConfigPatch('x'), /JSON object/);
+
+  assert.throws(() => validateConfigPatch({ discordClientId: 123 }), /Discord Application ID must be text/);
+  assert.throws(() => validateConfigPatch({ discordClientId: '12345' }), /17–20 digit number/);
+  assert.throws(() => validateConfigPatch({ spotifyClientId: 42 }), /Spotify Client ID must be text/);
+  assert.throws(() => validateConfigPatch({ spotifyClientId: 'short' }), /32 letters and numbers/);
+  assert.throws(() => validateConfigPatch({ showWhenPaused: 'yes' }), /must be true or false/);
+  assert.throws(() => validateConfigPatch({ listenButton: 1 }), /must be true or false/);
+  assert.throws(() => validateConfigPatch({ links: null }), /must be true or false/);
+  assert.throws(() => validateConfigPatch({ instrumentalText: 5 }), /must be text/);
+  assert.throws(() => validateConfigPatch({ instrumentalText: 'x'.repeat(129) }), /128 characters or fewer/);
+
+  for (const bad of ['0', 1.5, Number.NaN, Number.POSITIVE_INFINITY, null, undefined]) {
+    assert.throws(() => validateConfigPatch({ lyricDelayMs: bad }), /whole number of milliseconds/);
+  }
+  assert.throws(() => validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MAX + 1 }), /between -5000 and 5000/);
+  assert.throws(() => validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MIN - 1 }), /between -5000 and 5000/);
+
+  assert.deepEqual(validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MIN }), { lyricDelayMs: LYRIC_DELAY_MIN });
+  assert.deepEqual(validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MAX }), { lyricDelayMs: LYRIC_DELAY_MAX });
+});
+
+test('Store saves and reloads config and tokens as JSON', (t: TestContext) => {
+  const tmp = makeTempDir('store');
+  t.after(tmp.cleanup);
+  const store = new Store(tmp.dir);
+
+  assert.deepEqual(store.loadConfig(), DEFAULT_CONFIG);
+  assert.equal(store.loadTokens(), null);
+
+  const config: AppConfig = { ...DEFAULT_CONFIG, discordClientId: DISCORD_ID, spotifyClientId: SPOTIFY_ID, lyricDelayMs: -120 };
+  store.saveConfig(config);
+  assert.deepEqual(store.loadConfig(), config);
+  assert.deepEqual(JSON.parse(readFileSync(store.configPath, 'utf8')), config);
+  assert.ok(readdirSync(tmp.dir).every((name) => !name.endsWith('.tmp')), 'no temporary files are left behind');
+
+  const tokens: SpotifyTokens = {
+    refreshToken: 'refresh',
+    accessToken: 'access',
+    expiresAt: 1_700_000_000_000,
+    scope: 'user-read-currently-playing',
+  };
+  store.saveTokens(tokens);
+  assert.deepEqual(store.loadTokens(), tokens);
+
+  store.clearTokens();
+  assert.equal(store.loadTokens(), null);
+  assert.ok(readdirSync(tmp.dir).includes('secrets.json'));
+});
+
+test('Store tolerates corrupt or partial files', (t: TestContext) => {
+  const tmp = makeTempDir('store');
+  t.after(tmp.cleanup);
+  const store = new Store(join(tmp.dir, 'nested', 'data'));
+
+  store.saveConfig(DEFAULT_CONFIG);
+  writeFileSync(store.configPath, '{ not json', 'utf8');
+  assert.deepEqual(store.loadConfig(), DEFAULT_CONFIG);
+
+  writeFileSync(store.configPath, JSON.stringify({ discordClientId: 7 }), 'utf8');
+  assert.deepEqual(store.loadConfig(), DEFAULT_CONFIG);
+
+  writeFileSync(store.tokensPath, JSON.stringify({ refreshToken: 'only-refresh' }), 'utf8');
+  assert.equal(store.loadTokens(), null);
+
+  writeFileSync(store.tokensPath, JSON.stringify({ refreshToken: 'r', accessToken: 'a', expiresAt: 'soon' }), 'utf8');
+  assert.equal(store.loadTokens(), null);
+
+  writeFileSync(store.tokensPath, 'garbage', 'utf8');
+  assert.equal(store.loadTokens(), null);
+  store.clearTokens();
+  assert.equal(store.loadTokens(), null);
+});
+
+test('defaultDataDir uses LILT_DATA_DIR when set', (t: TestContext) => {
+  const previous = process.env.LILT_DATA_DIR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LILT_DATA_DIR;
+    else process.env.LILT_DATA_DIR = previous;
+  });
+
+  process.env.LILT_DATA_DIR = 'relative-test-folder';
+  assert.equal(defaultDataDir(), resolve('relative-test-folder'));
+
+  delete process.env.LILT_DATA_DIR;
+  const fallback = defaultDataDir();
+  assert.ok(fallback.length > 0);
+  if (process.platform === 'win32') {
+    assert.match(fallback, /Lilt$/);
+  } else if (process.platform === 'darwin') {
+    assert.match(fallback, /Application Support[\\/]Lilt$/);
+  } else {
+    assert.match(fallback, /lilt$/);
+  }
+});

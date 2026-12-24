@@ -1,0 +1,26 @@
+{
+  "name": "lilt",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Show the Spotify lyric you're hearing as your Discord status.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node build/lilt.cjs",
+    "dev": "node scripts/build.mjs && node build/lilt.cjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6",
+    "rcedit": "5.0.2",
+    "typescript": "5.9.3"
+  }
+}

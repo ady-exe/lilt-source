@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#090b12">
+  <title>Lilt — lyrics on your Discord status</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <span class="orb orb-one"></span>
+    <span class="orb orb-two"></span>
+    <span class="orb orb-three"></span>
+  </div>
+
+  <div class="page">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Lilt dashboard">
+        <img class="brand-mark" src="/logo.svg" alt="" width="44" height="44">
+        <span class="brand-copy">
+          <span class="brand-name">Lilt</span>
+          <span class="brand-tag">the lyric you’re hearing, on your Discord status</span>
+        </span>
+      </a>
+      <div class="pills" aria-live="polite">
+        <div class="pill" id="pill-spotify" data-tone="idle" title="Spotify connection">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="pill-label">Spotify</span>
+          <span class="pill-state" id="pill-spotify-state">Not connected</span>
+        </div>
+        <div class="pill" id="pill-discord" data-tone="idle" title="Discord connection">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="pill-label">Discord</span>
+          <span class="pill-state" id="pill-discord-state">Not set up</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="now" id="now" data-mode="idle" aria-label="Now playing preview">
+        <div class="now-art-glow" id="now-glow" aria-hidden="true"></div>
+
+        <div class="now-top">
+          <span class="eyebrow">
+            <span class="eyebrow-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span id="now-eyebrow-text">Listening to Lilt</span>
+          </span>
+          <span class="badge" id="now-badge">Idle</span>
+        </div>
+
+        <div class="now-main">
+          <div class="art" id="now-art-wrap">
+            <img id="now-art" alt="" hidden>
+            <div class="art-fallback" id="now-art-fallback" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 34V12l18-4v22"></path>
+                <circle cx="14" cy="34" r="5"></circle>
+                <circle cx="32" cy="30" r="5"></circle>
+              </svg>
+            </div>
+          </div>
+          <div class="now-info">
+            <h1 class="now-title" id="now-title">Nothing playing</h1>
+            <p class="now-artist" id="now-artist">Start a song in Spotify and it will appear here.</p>
+            <p class="now-lyric" id="now-lyric" aria-live="polite">Your current lyric line will show up here.</p>
+          </div>
+        </div>
+
+        <div class="now-progress" id="now-progress" hidden>
+          <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+          <div class="progress-times">
+            <span id="time-pos">0:00</span>
+            <span id="time-dur">0:00</span>
+          </div>
+        </div>
+
+        <div class="now-foot">
+          <span class="foot-detail" id="lyrics-detail">Lyrics by LRCLIB</span>
+          <span class="foot-note" id="presence-note">Not connected to Discord yet</span>
+        </div>
+      </section>
+
+      <section class="side" aria-label="Settings">
+        <form class="panel" id="connections-form" autocomplete="off" novalidate>
+          <div class="panel-head">
+            <div>
+              <h2>Connections</h2>
+              <p>Two free apps, two IDs. No passwords.</p>
+            </div>
+            <span class="saved-flag" id="connections-saved">Saved</span>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="discord-id">Discord Application ID</label>
+              <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Developer Portal <span aria-hidden="true">↗</span></a>
+            </div>
+            <input id="discord-id" name="discord-id" type="text" inputmode="numeric" maxlength="21" placeholder="e.g. 123456789012345678" spellcheck="false">
+            <p class="hint">Name your Discord app <b>Lilt</b> (or anything) — Discord shows “Listening to <i>app name</i>”.</p>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="spotify-id">Spotify Client ID</label>
+              <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard <span aria-hidden="true">↗</span></a>
+            </div>
+            <input id="spotify-id" name="spotify-id" type="text" maxlength="32" placeholder="32-character Client ID" spellcheck="false">
+            <div class="redirect-row">
+              <span class="redirect-label">Redirect URI to add in your Spotify app</span>
+              <div class="redirect-copy">
+                <code id="redirect-uri">http://127.0.0.1:43820/callback</code>
+                <button type="button" class="copy-btn" id="copy-redirect">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="save-connections">Save changes</button>
+            <button type="button" class="btn btn-accent" id="connect-spotify">Connect Spotify</button>
+            <button type="button" class="btn btn-quiet" id="disconnect-spotify" hidden>Disconnect</button>
+          </div>
+
+          <div class="panel-divider"></div>
+
+          <div class="connection-tools">
+            <p class="spotify-note" id="spotify-note">Spotify isn’t connected yet.</p>
+            <div class="tool-buttons">
+              <button type="button" class="btn btn-small" id="test-presence">Test Discord status</button>
+              <button type="button" class="btn btn-small" id="reconnect-discord">Reconnect Discord</button>
+            </div>
+          </div>
+        </form>
+
+        <form class="panel" id="preferences-form" autocomplete="off" novalidate>
+          <div class="panel-head">
+            <div>
+              <h2>Preferences</h2>
+              <p>The little details of your status.</p>
+            </div>
+            <span class="saved-flag" id="preferences-saved">Saved</span>
+          </div>
+
+          <label class="toggle">
+            <input type="checkbox" id="pref-paused">
+            <span class="switch" aria-hidden="true"></span>
+            <span class="toggle-copy"><b>Show while paused</b><small>Keep the current line up, without a progress bar.</small></span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="pref-button">
+            <span class="switch" aria-hidden="true"></span>
+            <span class="toggle-copy"><b>“Listen on Spotify” button</b><small>Adds a button to your Discord activity.</small></span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="pref-links">
+            <span class="switch" aria-hidden="true"></span>
+            <span class="toggle-copy"><b>Clickable song and artwork</b><small>Both link to the track on Spotify.</small></span>
+          </label>
+
+          <div class="field two-col">
+            <div>
+              <label for="pref-instrumental">Instrumental text</label>
+              <input id="pref-instrumental" type="text" maxlength="128" placeholder="♪ ♪">
+              <p class="hint">Shown in intros, breaks and instrumental songs.</p>
+            </div>
+            <div>
+              <label for="pref-delay">Lyric delay <span class="unit">ms</span></label>
+              <input id="pref-delay" type="number" min="-5000" max="5000" step="100" inputmode="numeric" placeholder="0">
+              <p class="hint">Lyrics early? Add delay. Late? Subtract.</p>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="save-preferences">Save preferences</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Lilt <span id="version">1.0.0</span></span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span>Runs only on this PC</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span>Lyrics from <a href="https://lrclib.net" target="_blank" rel="noreferrer">LRCLIB</a></span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span>Not affiliated with Spotify or Discord</span>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
