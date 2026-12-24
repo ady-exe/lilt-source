@@ -213,6 +213,12 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
    **Client ID**. Then **Connect Spotify** in the dashboard. A free Spotify
    account works with the Web API.
 
+## About
+
+Lilt was inspired by the idea behind
+[Statusify](https://github.com/KurepaBoss/Statusify), but it is an independent
+project: its own design, code and feature set.
+
 ## License
 
 Proprietary freeware. Copyright (c) 2026 ady. All rights reserved. See
