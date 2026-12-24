@@ -765,58 +765,6 @@ input.is-invalid {
   font-style: italic;
 }
 
-.redirect-row {
-  margin-top: 12px;
-}
-
-.redirect-label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.redirect-copy {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.redirect-copy code {
-  flex: 1;
-  min-width: 0;
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px dashed rgba(255, 255, 255, 0.15);
-  background: rgba(7, 9, 17, 0.65);
-  color: #ffd4c2;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  white-space: nowrap;
-  overflow-x: auto;
-  user-select: all;
-  scrollbar-width: thin;
-}
-
-.copy-btn {
-  flex: none;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(255, 255, 255, 0.05);
-  color: #dfe2ef;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s, border-color 0.2s;
-}
-
-.copy-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.copy-btn:focus-visible,
 .btn:focus-visible {
   outline: 2px solid var(--peach);
   outline-offset: 2px;
@@ -876,22 +824,6 @@ input.is-invalid {
   box-shadow: 0 14px 30px -12px rgba(255, 122, 138, 0.85);
 }
 
-.btn-accent {
-  color: #a9f5e6;
-  border-color: rgba(94, 234, 212, 0.32);
-  background: rgba(94, 234, 212, 0.1);
-}
-
-.btn-accent:hover {
-  background: rgba(94, 234, 212, 0.17);
-  border-color: rgba(94, 234, 212, 0.48);
-}
-
-.btn-quiet {
-  color: #aeb3c8;
-  background: transparent;
-}
-
 .btn-small {
   padding: 8px 13px;
   font-size: 12.5px;
@@ -922,10 +854,6 @@ input.is-invalid {
 
 .spotify-note[data-tone="ok"] {
   color: #8eead9;
-}
-
-.spotify-note[data-tone="warn"] {
-  color: #ffd08c;
 }
 
 .spotify-note[data-tone="bad"] {
@@ -1298,15 +1226,6 @@ input.is-invalid {
 
   .form-actions .btn-primary {
     flex: 1 1 100%;
-  }
-
-  .redirect-copy {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .redirect-copy code {
-    text-align: center;
   }
 }
 

@@ -34,11 +34,6 @@
     connectionsForm: byId('connections-form'),
     connectionsSaved: byId('connections-saved'),
     discordId: byId('discord-id'),
-    spotifyId: byId('spotify-id'),
-    redirectUri: byId('redirect-uri'),
-    copyRedirect: byId('copy-redirect'),
-    connectSpotify: byId('connect-spotify'),
-    disconnectSpotify: byId('disconnect-spotify'),
     testPresence: byId('test-presence'),
     reconnectDiscord: byId('reconnect-discord'),
     spotifyNote: byId('spotify-note'),
@@ -136,21 +131,15 @@
   function markInvalidFor(message) {
     var lower = String(message).toLowerCase();
     if (lower.indexOf('discord') !== -1) {
-      clearInvalid(el.spotifyId);
+      clearInvalid(el.discordId);
       markInvalid(el.discordId);
       el.discordId.focus();
-    } else if (lower.indexOf('spotify') !== -1) {
-      clearInvalid(el.discordId);
-      markInvalid(el.spotifyId);
-      el.spotifyId.focus();
     } else if (lower.indexOf('delay') !== -1) {
       markInvalid(el.prefDelay);
       el.prefDelay.focus();
     } else if (lower.indexOf('instrumental') !== -1) {
       markInvalid(el.prefInstrumental);
       el.prefInstrumental.focus();
-    } else if (lower.indexOf('client id') !== -1) {
-      markInvalid(el.spotifyId);
     }
   }
 
@@ -218,26 +207,17 @@
   function renderPills() {
     var spotify = state.spotify;
     var spotifyTone = 'idle';
-    var spotifyText = 'Not set up';
-    var spotifyTitle = 'Add your Spotify Client ID to connect.';
+    var spotifyText = 'Open Spotify';
+    var spotifyTitle = 'Open the Spotify desktop app on this PC and play a song.';
 
-    if (spotify.configured) {
-      if (spotify.needsLogin) {
-        spotifyTone = 'bad';
-        spotifyText = 'Sign in again';
-        spotifyTitle = spotify.error || 'Your Spotify session expired.';
-      } else if (spotify.loggedIn && spotify.connected) {
-        spotifyTone = 'ok';
-        spotifyText = 'Listening';
-        spotifyTitle = 'Spotify playback is connected.';
-      } else if (spotify.loggedIn) {
-        spotifyTone = 'warn';
-        spotifyText = spotify.error ? 'Reconnecting' : 'Connecting';
-        spotifyTitle = spotify.error || 'Waiting for Spotify…';
-      } else {
-        spotifyText = 'Not connected';
-        spotifyTitle = 'Press Connect Spotify to sign in.';
-      }
+    if (spotify.error) {
+      spotifyTone = 'bad';
+      spotifyText = 'Problem';
+      spotifyTitle = spotify.error;
+    } else if (spotify.detected) {
+      spotifyTone = 'ok';
+      spotifyText = 'Listening';
+      spotifyTitle = 'Spotify desktop playback is live.';
     }
     el.pillSpotify.dataset.tone = spotifyTone;
     el.pillSpotifyState.textContent = spotifyText;
@@ -274,43 +254,28 @@
     var tone = '';
     var text = '';
 
-    if (!spotify.configured) {
-      text = 'Add your Spotify Client ID above and save it, then press Connect Spotify.';
-    } else if (spotify.needsLogin) {
+    if (spotify.error) {
       tone = 'bad';
-      text = (spotify.error || 'Your Spotify session expired.') + ' Press Connect Spotify to sign in again.';
-    } else if (spotify.loggedIn) {
-      if (spotify.error) {
-        tone = 'warn';
-        text = spotify.error;
-      } else {
-        tone = 'ok';
-        text = 'Spotify is connected. Play a song in the Spotify app and its lyric will appear here.';
-      }
+      text = spotify.error;
+    } else if (spotify.detected) {
+      tone = 'ok';
+      text = 'Spotify desktop is playing. Keep the Spotify app open on this PC and its current lyric will show up here.';
     } else {
-      text = 'Press Connect Spotify to sign in. Your browser will open Spotify’s consent page.';
+      text = 'Open the Spotify desktop app on this PC and play a song. No Spotify login or Premium needed — Lilt only reads what the app plays on this PC.';
     }
 
     if (el.spotifyNote.textContent !== text) el.spotifyNote.textContent = text;
     el.spotifyNote.dataset.tone = tone;
 
-    var connectLabel = spotify.loggedIn ? 'Reconnect Spotify' : 'Connect Spotify';
-    if (el.connectSpotify.dataset.idleLabel !== connectLabel) {
-      el.connectSpotify.dataset.idleLabel = connectLabel;
-      if (!el.connectSpotify.disabled) el.connectSpotify.textContent = connectLabel;
-    }
-    el.disconnectSpotify.hidden = !spotify.loggedIn;
     el.testPresence.disabled = !state.discord.configured;
     el.reconnectDiscord.disabled = !state.discord.configured;
   }
 
   function renderConnections() {
     var config = state.config;
-    if (!connectionsDirty) {
-      if (el.discordId.value !== config.discordClientId) el.discordId.value = config.discordClientId;
-      if (el.spotifyId.value !== config.spotifyClientId) el.spotifyId.value = config.spotifyClientId;
+    if (!connectionsDirty && el.discordId.value !== config.discordClientId) {
+      el.discordId.value = config.discordClientId;
     }
-    if (el.redirectUri.textContent !== state.redirectUri) el.redirectUri.textContent = state.redirectUri;
   }
 
   function renderPreferences() {
@@ -406,7 +371,7 @@
         setMode('idle');
         setText(el.badge, 'badge', 'Idle');
         setText(el.title, 'title', 'Nothing playing');
-        setText(el.artist, 'artist', 'Start a song in Spotify and it will appear here.');
+        setText(el.artist, 'artist', 'Start a song in the Spotify desktop app and it will appear here.');
         if (shown.lyric !== 'Your current lyric line will show up here.') {
           swapLyric('Your current lyric line will show up here.');
         }
@@ -539,12 +504,10 @@
   function saveConnections() {
     var body = {
       discordClientId: el.discordId.value.trim(),
-      spotifyClientId: el.spotifyId.value.trim(),
     };
     return post('/api/config', body).then(function (result) {
       connectionsDirty = false;
       clearInvalid(el.discordId);
-      clearInvalid(el.spotifyId);
       receive(result);
       return true;
     });
@@ -567,83 +530,6 @@
         setButtonBusy(button, false);
         renderSpotifyNote();
       });
-  }
-
-  function handleConnectSpotify() {
-    var button = el.connectSpotify;
-    if (button.disabled) return;
-    setButtonBusy(button, true, 'Connecting…');
-    saveConnections()
-      .then(function () {
-        window.location.assign('/api/spotify/login');
-      })
-      .catch(function (error) {
-        markInvalidFor(error.message);
-        showToast(error.message, 'error');
-        setButtonBusy(button, false);
-        renderSpotifyNote();
-      });
-  }
-
-  function handleDisconnectSpotify() {
-    if (!window.confirm('Disconnect Spotify from Lilt? Your lyrics will stop until you connect again.')) return;
-    el.disconnectSpotify.disabled = true;
-    post('/api/spotify/logout')
-      .then(function (result) {
-        receive(result);
-        showToast('Spotify disconnected.', 'ok');
-      })
-      .catch(function (error) {
-        showToast(error.message, 'error');
-      })
-      .then(function () {
-        el.disconnectSpotify.disabled = false;
-        renderSpotifyNote();
-      });
-  }
-
-  function handleCopyRedirect() {
-    var text = el.redirectUri.textContent || '';
-    var button = el.copyRedirect;
-    var done = function (ok) {
-      button.textContent = ok ? 'Copied' : 'Copy failed';
-      window.clearTimeout(Number(button.dataset.timer || 0));
-      button.dataset.timer = String(
-        window.setTimeout(function () {
-          button.textContent = 'Copy';
-        }, 1500),
-      );
-    };
-
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(
-        function () {
-          done(true);
-        },
-        function () {
-          done(copyWithSelection(text));
-        },
-      );
-    } else {
-      done(copyWithSelection(text));
-    }
-  }
-
-  function copyWithSelection(text) {
-    try {
-      var area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      var ok = document.execCommand('copy');
-      document.body.removeChild(area);
-      return ok;
-    } catch (error) {
-      return false;
-    }
   }
 
   function handleTestPresence() {
@@ -728,13 +614,6 @@
     connectionsDirty = true;
     clearInvalid(el.discordId);
   });
-  el.spotifyId.addEventListener('input', function () {
-    connectionsDirty = true;
-    clearInvalid(el.spotifyId);
-  });
-  el.connectSpotify.addEventListener('click', handleConnectSpotify);
-  el.disconnectSpotify.addEventListener('click', handleDisconnectSpotify);
-  el.copyRedirect.addEventListener('click', handleCopyRedirect);
   el.testPresence.addEventListener('click', handleTestPresence);
   el.reconnectDiscord.addEventListener('click', handleReconnectDiscord);
 

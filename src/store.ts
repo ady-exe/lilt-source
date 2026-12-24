@@ -1,15 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { normalizeConfig, type AppConfig } from './config.ts';
-
-export interface SpotifyTokens {
-  refreshToken: string;
-  accessToken: string;
-  /** Unix time in milliseconds when the access token stops being valid. */
-  expiresAt: number;
-  scope: string;
-}
 
 export function defaultDataDir(): string {
   if (process.env.LILT_DATA_DIR) return resolve(process.env.LILT_DATA_DIR);
@@ -24,37 +16,25 @@ export function defaultDataDir(): string {
   return join(configHome, 'lilt');
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseTokens(raw: unknown): SpotifyTokens | null {
-  if (!isRecord(raw)) return null;
-  const { refreshToken, accessToken, expiresAt, scope } = raw;
-  if (typeof refreshToken !== 'string' || refreshToken.length === 0) return null;
-  if (typeof accessToken !== 'string') return null;
-  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
-  return {
-    refreshToken,
-    accessToken,
-    expiresAt,
-    scope: typeof scope === 'string' ? scope : '',
-  };
-}
-
-/** Everything Lilt saves lives in one folder: settings, tokens and the log. */
+/** Everything Lilt saves lives in one folder: settings and the log. */
 export class Store {
   readonly dir: string;
   readonly configPath: string;
-  readonly tokensPath: string;
   readonly logPath: string;
 
   constructor(dir: string = defaultDataDir()) {
     this.dir = dir;
     this.configPath = join(dir, 'config.json');
-    this.tokensPath = join(dir, 'secrets.json');
     this.logPath = join(dir, 'lilt.log');
     mkdirSync(dir, { recursive: true });
+
+    // Lilt 1.0 kept Spotify login tokens here. Local playback needs no
+    // Spotify account, so remove any leftover file for good.
+    try {
+      rmSync(join(dir, 'secrets.json'), { force: true });
+    } catch {
+      // A file that cannot be removed is harmless: nothing reads it anymore.
+    }
   }
 
   loadConfig(): AppConfig {
@@ -67,26 +47,6 @@ export class Store {
 
   saveConfig(config: AppConfig): void {
     this.writeJson(this.configPath, config, 0o644);
-  }
-
-  loadTokens(): SpotifyTokens | null {
-    try {
-      return parseTokens(JSON.parse(readFileSync(this.tokensPath, 'utf8')));
-    } catch {
-      return null;
-    }
-  }
-
-  saveTokens(tokens: SpotifyTokens): void {
-    this.writeJson(this.tokensPath, tokens, 0o600);
-  }
-
-  clearTokens(): void {
-    try {
-      if (existsSync(this.tokensPath)) this.writeJson(this.tokensPath, {}, 0o600);
-    } catch {
-      // Nothing else to do: the next load will simply find no usable token.
-    }
   }
 
   private writeJson(path: string, value: unknown, mode: number): void {

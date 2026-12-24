@@ -27,10 +27,10 @@
         </span>
       </a>
       <div class="pills" aria-live="polite">
-        <div class="pill" id="pill-spotify" data-tone="idle" title="Spotify connection">
+        <div class="pill" id="pill-spotify" data-tone="idle" title="Spotify desktop">
           <span class="dot" aria-hidden="true"></span>
           <span class="pill-label">Spotify</span>
-          <span class="pill-state" id="pill-spotify-state">Not connected</span>
+          <span class="pill-state" id="pill-spotify-state">Open Spotify</span>
         </div>
         <div class="pill" id="pill-discord" data-tone="idle" title="Discord connection">
           <span class="dot" aria-hidden="true"></span>
@@ -89,7 +89,7 @@
           <div class="panel-head">
             <div>
               <h2>Connections</h2>
-              <p>Two free apps, two IDs. No passwords.</p>
+              <p>One free Discord app. No Spotify login, no passwords.</p>
             </div>
             <span class="saved-flag" id="connections-saved">Saved</span>
           </div>
@@ -103,31 +103,14 @@
             <p class="hint">Name your Discord app <b>Lilt</b> (or anything) — Discord shows “Listening to <i>app name</i>”.</p>
           </div>
 
-          <div class="field">
-            <div class="field-label-row">
-              <label for="spotify-id">Spotify Client ID</label>
-              <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard <span aria-hidden="true">↗</span></a>
-            </div>
-            <input id="spotify-id" name="spotify-id" type="text" maxlength="32" placeholder="32-character Client ID" spellcheck="false">
-            <div class="redirect-row">
-              <span class="redirect-label">Redirect URI to add in your Spotify app</span>
-              <div class="redirect-copy">
-                <code id="redirect-uri">http://127.0.0.1:43820/callback</code>
-                <button type="button" class="copy-btn" id="copy-redirect">Copy</button>
-              </div>
-            </div>
-          </div>
-
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" id="save-connections">Save changes</button>
-            <button type="button" class="btn btn-accent" id="connect-spotify">Connect Spotify</button>
-            <button type="button" class="btn btn-quiet" id="disconnect-spotify" hidden>Disconnect</button>
           </div>
 
           <div class="panel-divider"></div>
 
           <div class="connection-tools">
-            <p class="spotify-note" id="spotify-note">Spotify isn’t connected yet.</p>
+            <p class="spotify-note" id="spotify-note">Open the Spotify desktop app on this PC and play a song. No Spotify login or Premium needed — Lilt only reads what the app plays on this PC.</p>
             <div class="tool-buttons">
               <button type="button" class="btn btn-small" id="test-presence">Test Discord status</button>
               <button type="button" class="btn btn-small" id="reconnect-discord">Reconnect Discord</button>
@@ -181,7 +164,7 @@
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">1.0.0</span></span>
+      <span>Lilt <span id="version">1.1.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

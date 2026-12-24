@@ -45,9 +45,9 @@ export type CurrentLyrics =
   | ({ key: string } & LyricsResult);
 
 export interface SpotifyStatus {
-  connected: boolean;
+  /** True when the Spotify desktop app has an active media session. */
+  detected: boolean;
   error: string | null;
-  needsLogin: boolean;
 }
 
 export interface DiscordStatus {

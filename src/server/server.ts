@@ -16,9 +16,6 @@ export interface DashboardAssets {
 export interface DashboardBackend {
   getState(): unknown;
   updateConfig(input: unknown): void;
-  beginSpotifyLogin(): string;
-  completeSpotifyLogin(input: { code: string; state: string; error?: string }): Promise<void>;
-  logoutSpotify(): void;
   reconnectDiscord(): void;
   testPresence(): void;
 }
@@ -34,6 +31,8 @@ const JSON_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
 };
+
+const POST_ENDPOINTS = new Set(['/api/config', '/api/discord/reconnect', '/api/presence/test']);
 
 const DASHBOARD_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
@@ -52,60 +51,9 @@ const DASHBOARD_HEADERS = {
   ].join('; '),
 };
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function messagePage(options: { title: string; message: string; tone: 'ok' | 'error'; autoRedirect?: boolean }): string {
-  const accent = options.tone === 'ok' ? '#5eead4' : '#ff7a8a';
-  const icon = options.tone === 'ok' ? '♪' : '!';
-  const redirect = options.autoRedirect
-    ? '<meta http-equiv="refresh" content="2;url=/">'
-    : '';
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-${redirect}
-<title>${escapeHtml(options.title)} · Lilt</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
-    background: radial-gradient(900px 500px at 15% 0%, #2a1e5c 0%, transparent 60%),
-                radial-gradient(800px 500px at 100% 100%, #4b1d37 0%, transparent 55%), #090b12;
-    color: #f4f1ea; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
-  main { width: min(460px, 100%); padding: 34px 32px 30px; border-radius: 26px; text-align: center;
-    background: rgba(20, 24, 40, .78); border: 1px solid rgba(255, 255, 255, .1);
-    box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }
-  .mark { width: 54px; height: 54px; margin: 0 auto 18px; border-radius: 18px; display: grid; place-items: center;
-    font-size: 26px; font-weight: 700; color: #120d1c; background: linear-gradient(135deg, #ffb38a, ${accent}); }
-  h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: -.02em; }
-  p { margin: 0 0 22px; color: #b3b7c9; line-height: 1.55; font-size: 15px; }
-  a { display: inline-block; padding: 11px 20px; border-radius: 999px; text-decoration: none; font-weight: 600; font-size: 14px;
-    color: #140f1f; background: linear-gradient(135deg, #ffb38a, #ff7a8a); }
-</style>
-</head>
-<body>
-  <main>
-    <div class="mark">${icon}</div>
-    <h1>${escapeHtml(options.title)}</h1>
-    <p>${escapeHtml(options.message)}</p>
-    <a href="/">Back to Lilt</a>
-  </main>
-</body>
-</html>`;
-}
-
 /**
- * The tiny local web server behind the dashboard, the Spotify login callback
- * and the JSON API the dashboard talks to. It only listens on 127.0.0.1.
+ * The tiny local web server behind the dashboard and the JSON API it talks
+ * to. It only listens on 127.0.0.1 and only answers requests addressed to it.
  */
 export class DashboardServer {
   private readonly backend: DashboardBackend;
@@ -124,10 +72,6 @@ export class DashboardServer {
 
   get url(): string {
     return `http://127.0.0.1:${this.listeningPort}`;
-  }
-
-  get redirectUri(): string {
-    return `${this.url}/callback`;
   }
 
   async start(): Promise<void> {
@@ -194,21 +138,16 @@ export class DashboardServer {
         case '/api/state':
           this.sendJson(response, 200, this.backend.getState());
           return;
-        case '/api/spotify/login':
-          this.handleSpotifyLogin(response);
-          return;
-        case '/callback':
-          await this.handleSpotifyCallback(url, response);
-          return;
       }
     }
 
     if (path.startsWith('/api/')) {
       if (method !== 'POST') {
-        this.sendJson(response, 405, { error: 'Method not allowed.' });
+        if (POST_ENDPOINTS.has(path)) this.sendJson(response, 405, { error: 'Method not allowed.' });
+        else this.sendJson(response, 404, { error: 'Unknown API endpoint.' });
         return;
       }
-      this.checkOrigin(request, host, response);
+      if (!this.checkOrigin(request, host, response)) return;
       await this.handleApiPost(path, request, response);
       return;
     }
@@ -225,52 +164,6 @@ export class DashboardServer {
     return true;
   }
 
-  private handleSpotifyLogin(response: ServerResponse): void {
-    try {
-      const authorizeUrl = this.backend.beginSpotifyLogin();
-      this.send(response, 302, { Location: authorizeUrl, 'Cache-Control': 'no-store' }, '');
-    } catch (error) {
-      if (error instanceof UserError) {
-        this.send(response, 400, DASHBOARD_HEADERS, messagePage({ title: 'Could not connect Spotify', message: error.message, tone: 'error' }));
-      } else {
-        this.log.error('Failed to start Spotify login', error);
-        this.send(response, 500, DASHBOARD_HEADERS, messagePage({ title: 'Could not connect Spotify', message: 'Something went wrong. Check the Lilt log for details.', tone: 'error' }));
-      }
-    }
-  }
-
-  private async handleSpotifyCallback(url: URL, response: ServerResponse): Promise<void> {
-    const state = url.searchParams.get('state') ?? '';
-    const code = url.searchParams.get('code') ?? '';
-    const error = url.searchParams.get('error') ?? undefined;
-
-    try {
-      await this.backend.completeSpotifyLogin({ code, state, error });
-      this.send(
-        response,
-        200,
-        DASHBOARD_HEADERS,
-        messagePage({
-          title: "Spotify is connected",
-          message: "You're all set. Lilt is returning you to the dashboard — start a song and your lyric will appear on Discord.",
-          tone: 'ok',
-          autoRedirect: true,
-        }),
-      );
-    } catch (caught) {
-      const message = caught instanceof UserError
-        ? caught.message
-        : 'Spotify sign-in did not finish. Press Connect Spotify in the dashboard to try again.';
-      if (!(caught instanceof UserError)) this.log.error('Spotify login callback failed', caught);
-      this.send(
-        response,
-        400,
-        DASHBOARD_HEADERS,
-        messagePage({ title: 'Spotify sign-in did not finish', message, tone: 'error' }),
-      );
-    }
-  }
-
   private async handleApiPost(path: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     try {
       switch (path) {
@@ -284,10 +177,6 @@ export class DashboardServer {
           this.sendJson(response, 200, this.backend.getState());
           return;
         }
-        case '/api/spotify/logout':
-          this.backend.logoutSpotify();
-          this.sendJson(response, 200, this.backend.getState());
-          return;
         case '/api/discord/reconnect':
           this.backend.reconnectDiscord();
           this.sendJson(response, 200, this.backend.getState());

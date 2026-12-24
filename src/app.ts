@@ -1,17 +1,14 @@
-import {
-  validateConfigPatch,
-  type AppConfig,
-} from './config.ts';
+import { ArtworkService } from './artwork.ts';
+import { validateConfigPatch, type AppConfig } from './config.ts';
 import { UserError } from './errors.ts';
+import { LocalPlayer, type PlaybackSource } from './local/player.ts';
 import type { Log } from './log.ts';
 import { LyricsService, lrclibFetcher } from './lyrics/service.ts';
-import { clampPosition, lyricDisplayFor } from './nowPlaying.ts';
+import { clampPosition, lyricDisplayFor, positionAt } from './nowPlaying.ts';
 import { buildActivity, buildTestActivity, type ActivityResult } from './presence/activity.ts';
 import { DiscordIpc } from './presence/discord.ts';
 import { PresencePublisher, type PublisherStatus } from './presence/publisher.ts';
 import { DashboardServer, type DashboardAssets } from './server/server.ts';
-import { SpotifyAuth, SpotifyAuthError } from './spotify/auth.ts';
-import { positionAt, SpotifyPlayer } from './spotify/player.ts';
 import type { Store } from './store.ts';
 import { trackKey } from './track.ts';
 import type {
@@ -20,6 +17,7 @@ import type {
   PlaybackSnapshot,
   PlayerUpdate,
   SpotifyStatus,
+  Track,
 } from './types.ts';
 import { APP_VERSION } from './version.ts';
 
@@ -28,7 +26,6 @@ export const DEFAULT_DASHBOARD_PORT = 43820;
 const TICK_MS = 100;
 const LOADING_HOLD_MS = 1500;
 const LYRIC_RETRY_MS = 20_000;
-const PENDING_LOGIN_TTL_MS = 10 * 60_000;
 const TEST_PRESENCE_MS = 8000;
 
 export function resolveDashboardPort(): number {
@@ -48,32 +45,19 @@ export interface LiltAppOptions {
   fetchImpl?: typeof fetch;
   nowMonotonic?: () => number;
   nowEpoch?: () => number;
-  /** How often to ask Spotify what is playing. Mostly useful in tests. */
-  pollMs?: number;
+  /** Where playback samples come from. Defaults to the Windows SMTC helper. */
+  playbackSource?: PlaybackSource;
 }
 
 type DesiredUpdate = { kind: 'set'; value: ActivityResult | null } | { kind: 'hold' };
-
-interface PendingLogin {
-  verifier: string;
-  redirectUri: string;
-  createdAt: number;
-}
 
 export interface DashboardState {
   version: string;
   dataDir: string;
   logPath: string;
   dashboardUrl: string;
-  redirectUri: string;
   config: AppConfig;
-  spotify: {
-    configured: boolean;
-    loggedIn: boolean;
-    connected: boolean;
-    error: string | null;
-    needsLogin: boolean;
-  };
+  spotify: SpotifyStatus;
   discord: {
     configured: boolean;
     connected: boolean;
@@ -84,7 +68,7 @@ export interface DashboardState {
   presence: PublisherStatus & { testActive: boolean };
   absence: 'nothing' | 'ad' | null;
   nowPlaying: {
-    track: PlaybackSnapshot['track'];
+    track: Track;
     isPlaying: boolean;
     positionMs: number;
     durationMs: number;
@@ -93,9 +77,9 @@ export interface DashboardState {
 }
 
 /**
- * The conductor. It owns the Spotify poller, the lyric lookup, the Discord
- * connection and the local dashboard, and on every tick works out what one
- * single activity should be on Discord right now.
+ * The conductor. It owns the local playback listener, the lyric lookup, the
+ * Discord connection and the local dashboard, and on every tick works out
+ * what single activity should be on Discord right now.
  */
 export class LiltApp {
   private readonly store: Store;
@@ -104,8 +88,8 @@ export class LiltApp {
   private readonly nowMono: () => number;
   private readonly nowEpoch: () => number;
 
-  private readonly auth: SpotifyAuth;
-  private readonly player: SpotifyPlayer;
+  private readonly player: LocalPlayer;
+  private readonly artwork: ArtworkService;
   private readonly lyrics: LyricsService;
   private readonly publisher: PresencePublisher;
   private readonly server: DashboardServer;
@@ -114,15 +98,16 @@ export class LiltApp {
   private discord: DiscordIpc | null = null;
   private playback: PlaybackSnapshot | null = null;
   private absence: 'nothing' | 'ad' | null = null;
-  private spotifyStatus: SpotifyStatus = { connected: false, error: null, needsLogin: false };
+  private spotifyStatus: SpotifyStatus = { detected: false, error: null };
   private discordStatus: DiscordStatus = { connected: false, user: null, error: null };
   private discordRpcError: string | null = null;
   private currentLyrics: CurrentLyrics | null = null;
   private lyricStartedAtEpoch = 0;
   private lyricLookupSequence = 0;
   private lyricRetryTimer: NodeJS.Timeout | null = null;
+  private currentArtwork: { key: string; url: string } | null = null;
+  private artworkSequence = 0;
   private testUntilEpoch = 0;
-  private readonly pendingLogins = new Map<string, PendingLogin>();
 
   private started = false;
   private tickTimer: NodeJS.Timeout | null = null;
@@ -135,30 +120,25 @@ export class LiltApp {
     this.nowEpoch = options.nowEpoch ?? (() => Date.now());
     this.config = options.store.loadConfig();
 
-    this.auth = new SpotifyAuth(this.store, () => this.config.spotifyClientId, this.log, this.fetchImpl);
     this.lyrics = new LyricsService(lrclibFetcher({ fetchImpl: this.fetchImpl }), this.log);
+    this.artwork = new ArtworkService(this.fetchImpl);
     this.publisher = new PresencePublisher({
       sender: {
         sendActivity: (activity) => this.discord?.sendActivity(activity) ?? false,
       },
     });
-    this.player = new SpotifyPlayer({
-      getToken: (force) => this.auth.getAccessToken(force),
+    this.player = new LocalPlayer({
+      source: options.playbackSource,
       onUpdate: (update) => this.onPlayerUpdate(update),
       onStatus: (status) => this.onPlayerStatus(status),
-      onAuthLost: (error) => this.onAuthLost(error),
-      fetchImpl: this.fetchImpl,
+      nowEpoch: this.nowEpoch,
       log: this.log,
-      pollMs: options.pollMs,
     });
 
     this.server = new DashboardServer(
       {
         getState: () => this.getState(),
         updateConfig: (input) => this.updateConfig(input),
-        beginSpotifyLogin: () => this.beginSpotifyLogin(),
-        completeSpotifyLogin: (input) => this.completeSpotifyLogin(input),
-        logoutSpotify: () => this.logoutSpotify(),
         reconnectDiscord: () => this.reconnectDiscord(),
         testPresence: () => this.testPresence(),
       },
@@ -177,7 +157,7 @@ export class LiltApp {
 
     this.tickTimer = setInterval(() => this.tick(), TICK_MS);
     this.bindDiscord();
-    this.startPlayerIfReady();
+    this.player.start();
     this.tick();
 
     this.log.info(`Lilt ${APP_VERSION} is running. Dashboard: ${this.server.url}`);
@@ -191,9 +171,8 @@ export class LiltApp {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
     }
-    this.clearLyricRetryTimer();
-    this.clearLyricsState();
     this.player.stop();
+    this.clearPlayback();
     this.publisher.stop();
 
     // Leave Discord tidy: remove the activity before closing the pipe.
@@ -228,77 +207,10 @@ export class LiltApp {
     const changed = (Object.keys(patch) as Array<keyof AppConfig>).filter((key) => next[key] !== previous[key]);
     if (changed.length > 0) this.log.info(`Settings saved (${changed.join(', ')}).`);
 
-    if (next.spotifyClientId !== previous.spotifyClientId) {
-      // Saved tokens belong to the previous Spotify app, so start fresh.
-      this.auth.logout();
-      this.stopPlayer();
-      this.clearPlayback();
-      this.spotifyStatus = { connected: false, error: null, needsLogin: false };
-    }
-
     if (next.discordClientId !== previous.discordClientId) {
       this.bindDiscord();
     }
 
-    this.tick();
-  }
-
-  private beginSpotifyLogin(): string {
-    if (!this.config.spotifyClientId) {
-      throw new UserError('Add your Spotify Client ID and save it first.');
-    }
-    const start = this.auth.beginLogin(this.server.redirectUri);
-    const now = this.nowEpoch();
-    for (const [state, pending] of this.pendingLogins) {
-      if (now - pending.createdAt > PENDING_LOGIN_TTL_MS) this.pendingLogins.delete(state);
-    }
-    this.pendingLogins.set(start.state, {
-      verifier: start.verifier,
-      redirectUri: this.server.redirectUri,
-      createdAt: now,
-    });
-    this.log.info('Opening the Spotify authorization page.');
-    return start.url;
-  }
-
-  private async completeSpotifyLogin(input: { code: string; state: string; error?: string }): Promise<void> {
-    const pending = this.pendingLogins.get(input.state);
-    if (!pending) {
-      throw new UserError('That Spotify sign-in link expired or was already used. Go back to the dashboard and press Connect Spotify again.');
-    }
-    this.pendingLogins.delete(input.state);
-
-    if (this.nowEpoch() - pending.createdAt > PENDING_LOGIN_TTL_MS) {
-      throw new UserError('That Spotify sign-in link expired. Go back to the dashboard and press Connect Spotify again.');
-    }
-    if (input.error) {
-      throw new UserError(
-        input.error === 'access_denied'
-          ? 'Spotify access was cancelled. Press Connect Spotify when you are ready to try again.'
-          : `Spotify returned an error: ${input.error}`,
-      );
-    }
-    if (!input.code) throw new UserError('Spotify did not send an authorization code. Press Connect Spotify and try again.');
-
-    try {
-      await this.auth.completeLogin(input.code, pending.verifier, pending.redirectUri);
-    } catch (error) {
-      if (error instanceof SpotifyAuthError) throw new UserError(error.message);
-      throw error;
-    }
-
-    this.log.info('Spotify connected.');
-    this.spotifyStatus = { connected: false, error: null, needsLogin: false };
-    this.startPlayerIfReady();
-  }
-
-  private logoutSpotify(): void {
-    this.auth.logout();
-    this.stopPlayer();
-    this.clearPlayback();
-    this.pendingLogins.clear();
-    this.spotifyStatus = { connected: false, error: null, needsLogin: false };
-    this.log.info('Spotify disconnected.');
     this.tick();
   }
 
@@ -323,48 +235,30 @@ export class LiltApp {
   }
 
   // ---------------------------------------------------------------------------
-  // Spotify -> lyrics -> presence
+  // Spotify (local media session) -> lyrics -> presence
   // ---------------------------------------------------------------------------
-
-  private startPlayerIfReady(): void {
-    this.stopPlayer();
-    if (!this.auth.isLoggedIn || !this.config.spotifyClientId) return;
-    this.player.start();
-  }
-
-  private stopPlayer(): void {
-    this.player.stop();
-  }
 
   private onPlayerStatus(status: SpotifyStatus): void {
     const previous = this.spotifyStatus;
     this.spotifyStatus = status;
-    const changed =
-      status.connected !== previous.connected ||
-      status.error !== previous.error ||
-      status.needsLogin !== previous.needsLogin;
+    const changed = status.detected !== previous.detected || status.error !== previous.error;
     if (!changed) return;
 
     if (status.error) this.log.warn(`Spotify: ${status.error}`);
-    else if (status.connected) this.log.info('Spotify playback polling is live.');
-  }
-
-  private onAuthLost(error: SpotifyAuthError): void {
-    this.log.warn(`Spotify session ended: ${error.message}`);
-    this.auth.logout();
-    this.stopPlayer();
-    this.clearPlayback();
-    this.spotifyStatus = { connected: false, error: error.message, needsLogin: true };
+    else if (status.detected) this.log.info('Spotify desktop playback is live.');
+    else if (previous.detected) this.log.info('Spotify desktop is not playing.');
   }
 
   private onPlayerUpdate(update: PlayerUpdate): void {
     if (update.kind !== 'track') {
       if (this.playback) {
         this.log.info(update.kind === 'ad' ? 'Advertisement playing; hiding the status.' : 'Playback stopped.');
+        this.playback = null;
+        this.absence = update.kind;
+        this.clearTrackState();
+      } else if (this.absence !== update.kind) {
+        this.absence = update.kind;
       }
-      this.playback = null;
-      this.absence = update.kind;
-      this.clearLyricsState();
       return;
     }
 
@@ -374,15 +268,16 @@ export class LiltApp {
     this.playback = snapshot;
     this.absence = null;
 
-    // Polls for the same song keep the lyrics we already have. A new song (or
-    // the same song after a stop) gets a fresh lookup.
+    // Polls for the same song keep the lyrics and art we already have. A new
+    // song (or the same song after a stop) gets fresh lookups.
     if (this.currentLyrics?.key !== key) {
       this.log.info(`Now playing: ${snapshot.track.artist} — ${snapshot.track.title}`);
       this.beginLyricsLookup(snapshot.track);
+      this.beginArtworkLookup(snapshot.track);
     }
   }
 
-  private beginLyricsLookup(track: PlaybackSnapshot['track'], isRetry = false): void {
+  private beginLyricsLookup(track: Track, isRetry = false): void {
     const key = trackKey(track);
     if (!isRetry && this.currentLyrics?.key === key) return;
 
@@ -408,7 +303,22 @@ export class LiltApp {
     });
   }
 
-  private scheduleLyricRetry(track: PlaybackSnapshot['track'], key: string): void {
+  private beginArtworkLookup(track: Track): void {
+    const key = trackKey(track);
+    const sequence = ++this.artworkSequence;
+    this.currentArtwork = null;
+
+    // Cover art is a nice extra: a miss or an offline lookup just means no art.
+    void this.artwork.get(track).then((url) => {
+      if (sequence !== this.artworkSequence) return;
+      if (!this.playback || trackKey(this.playback.track) !== key) return;
+      if (!url) return;
+      this.currentArtwork = { key, url };
+      this.tick();
+    });
+  }
+
+  private scheduleLyricRetry(track: Track, key: string): void {
     this.clearLyricRetryTimer();
     this.lyricRetryTimer = setTimeout(() => {
       this.lyricRetryTimer = null;
@@ -433,10 +343,30 @@ export class LiltApp {
     this.lyricStartedAtEpoch = 0;
   }
 
+  private clearArtworkState(): void {
+    this.artworkSequence++;
+    this.currentArtwork = null;
+  }
+
+  private clearTrackState(): void {
+    this.clearLyricsState();
+    this.clearArtworkState();
+  }
+
   private clearPlayback(): void {
     this.playback = null;
     this.absence = null;
-    this.clearLyricsState();
+    this.clearTrackState();
+  }
+
+  /** The current track with cover art attached once the lookup has found it. */
+  private displayTrack(track: Track): Track {
+    const key = trackKey(track);
+    const artwork = this.currentArtwork;
+    if (artwork?.key === key && artwork.url && artwork.url !== track.artworkUrl) {
+      return { ...track, artworkUrl: artwork.url };
+    }
+    return track;
   }
 
   // ---------------------------------------------------------------------------
@@ -494,7 +424,7 @@ export class LiltApp {
     if (!snapshot) return { kind: 'set', value: null };
     if (!snapshot.isPlaying && !this.config.showWhenPaused) return { kind: 'set', value: null };
 
-    const track = snapshot.track;
+    const track = this.displayTrack(snapshot.track);
     const key = trackKey(track);
     const lyrics = this.currentLyrics?.key === key ? this.currentLyrics : null;
 
@@ -532,15 +462,16 @@ export class LiltApp {
     const snapshot = this.playback;
     if (snapshot) {
       const key = trackKey(snapshot.track);
+      const track = this.displayTrack(snapshot.track);
       const positionMs = positionAt(snapshot, nowMono);
       const lyrics = this.currentLyrics?.key === key ? this.currentLyrics : null;
-      const lyricPositionMs = clampPosition(positionMs - config.lyricDelayMs, snapshot.track.durationMs);
+      const lyricPositionMs = clampPosition(positionMs - config.lyricDelayMs, track.durationMs);
       nowPlaying = {
-        track: snapshot.track,
+        track,
         isPlaying: snapshot.isPlaying,
         positionMs,
-        durationMs: snapshot.track.durationMs,
-        lyrics: lyricDisplayFor(lyrics, snapshot.track, lyricPositionMs, config.instrumentalText),
+        durationMs: track.durationMs,
+        lyrics: lyricDisplayFor(lyrics, track, lyricPositionMs, config.instrumentalText),
       };
     }
 
@@ -549,15 +480,8 @@ export class LiltApp {
       dataDir: this.store.dir,
       logPath: this.store.logPath,
       dashboardUrl: this.server.url,
-      redirectUri: this.server.redirectUri,
       config,
-      spotify: {
-        configured: Boolean(config.spotifyClientId),
-        loggedIn: this.auth.isLoggedIn,
-        connected: this.spotifyStatus.connected,
-        error: this.spotifyStatus.error,
-        needsLogin: this.spotifyStatus.needsLogin,
-      },
+      spotify: { ...this.spotifyStatus },
       discord: {
         configured: Boolean(config.discordClientId),
         connected: this.discordStatus.connected,

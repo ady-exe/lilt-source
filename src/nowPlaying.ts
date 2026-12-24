@@ -1,7 +1,7 @@
 import { LOADING_LYRICS_TEXT, NO_LYRICS_TEXT } from './config.ts';
 import { findActiveLine } from './lyrics/lrc.ts';
 import { trackKey } from './track.ts';
-import type { CurrentLyrics, Track } from './types.ts';
+import type { CurrentLyrics, PlaybackSnapshot, Track } from './types.ts';
 
 export interface LyricDisplay {
   status: 'loading' | 'synced' | 'instrumental' | 'unavailable' | 'error';
@@ -14,6 +14,16 @@ export interface LyricDisplay {
 export function clampPosition(positionMs: number, durationMs: number): number {
   const upper = durationMs > 0 ? durationMs : Number.MAX_SAFE_INTEGER;
   return Math.min(upper, Math.max(0, positionMs));
+}
+
+/**
+ * Where playback is right now. While playing we add the monotonic time since
+ * the sample was taken; while paused the position stays put.
+ */
+export function positionAt(snapshot: PlaybackSnapshot, nowMonotonicMs: number): number {
+  const elapsed = snapshot.isPlaying ? Math.max(0, nowMonotonicMs - snapshot.measuredAt) : 0;
+  const position = snapshot.progressMs + elapsed;
+  return Math.min(snapshot.track.durationMs, Math.max(0, position));
 }
 
 /**
