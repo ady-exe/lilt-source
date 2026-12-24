@@ -8,6 +8,9 @@ This is the private source repository. The public release repository
 ([`ady-exe/lilt`](https://github.com/ady-exe/lilt)) holds only the README, licence,
 screenshots and release downloads.
 
+The end-user walkthrough lives in [`guide.md`](guide.md) (a copy is published in
+the public repository as its setup guide).
+
 ![The Lilt dashboard](docs/dashboard.png)
 
 ## Quick start
