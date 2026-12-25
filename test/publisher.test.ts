@@ -223,6 +223,27 @@ test('old sends drop out of the status count without needing a new update', (t) 
   assert.equal(publisher.getStatus().pending, false);
 });
 
+test('getRecentSends reports only the sends still inside the rate limit window', (t) => {
+  const { publisher, clock } = setup(t);
+  publisher.handleConnected();
+
+  clock.now = 1000;
+  publisher.setDesired(activity('a'));
+  clock.now = 1300;
+  publisher.setDesired(activity('b'));
+  assert.deepEqual(publisher.getRecentSends(), [1000, 1300]);
+
+  clock.now = 1999;
+  assert.deepEqual(publisher.getRecentSends(), [1000, 1300]);
+  clock.now = 2000;
+  assert.deepEqual(publisher.getRecentSends(), [1300], 'the send from exactly one window ago has expired');
+
+  publisher.setDesired(null);
+  assert.deepEqual(publisher.getRecentSends(), [1300, 2000]);
+  clock.now = 3000;
+  assert.deepEqual(publisher.getRecentSends(), []);
+});
+
 test('stop cancels a queued update', (t) => {
   const { sender, clock, publisher } = setup(t);
   publisher.handleConnected();

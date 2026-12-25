@@ -7,6 +7,7 @@ import { LyricsService, lrclibFetcher } from './lyrics/service.ts';
 import { clampPosition, lyricDisplayFor, positionAt } from './nowPlaying.ts';
 import { buildActivity, buildTestActivity, type ActivityResult } from './presence/activity.ts';
 import { DiscordIpc } from './presence/discord.ts';
+import { LyricGrouper } from './presence/planner.ts';
 import { PresencePublisher, type PublisherStatus } from './presence/publisher.ts';
 import { DashboardServer, type DashboardAssets } from './server/server.ts';
 import type { Store } from './store.ts';
@@ -92,6 +93,7 @@ export class LiltApp {
   private readonly artwork: ArtworkService;
   private readonly lyrics: LyricsService;
   private readonly publisher: PresencePublisher;
+  private readonly grouper = new LyricGrouper();
   private readonly server: DashboardServer;
 
   private config: AppConfig;
@@ -126,6 +128,7 @@ export class LiltApp {
       sender: {
         sendActivity: (activity) => this.discord?.sendActivity(activity) ?? false,
       },
+      now: this.nowEpoch,
     });
     this.player = new LocalPlayer({
       source: options.playbackSource,
@@ -341,6 +344,7 @@ export class LiltApp {
     this.lyricLookupSequence++;
     this.currentLyrics = null;
     this.lyricStartedAtEpoch = 0;
+    this.grouper.reset();
   }
 
   private clearArtworkState(): void {
@@ -438,7 +442,22 @@ export class LiltApp {
     const positionMs = positionAt(snapshot, nowMono);
     const lyricPositionMs = clampPosition(positionMs - this.config.lyricDelayMs, track.durationMs);
     const display = lyricDisplayFor(lyrics, track, lyricPositionMs, this.config.instrumentalText);
-    const line = display.status === 'loading' ? this.config.instrumentalText : display.line;
+    let line = display.status === 'loading' ? this.config.instrumentalText : display.line;
+
+    // For synced lyrics the state may carry a whole block of upcoming lines,
+    // planned ahead so Discord's five-updates-per-20-seconds budget is never
+    // run dry in the middle of a fast passage.
+    if (lyrics?.status === 'synced' && display.status === 'synced') {
+      line = this.grouper.textFor(
+        lyrics.lines,
+        lyricPositionMs,
+        track.durationMs,
+        this.config.instrumentalText,
+        nowEpoch,
+        this.publisher.getRecentSends(),
+        snapshot.isPlaying,
+      );
+    }
 
     const activity = buildActivity({
       track,

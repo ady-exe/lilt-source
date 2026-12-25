@@ -26,17 +26,19 @@ export interface PublisherStatus {
   waitingForConnection: boolean;
 }
 
-const DEFAULT_MAX_UPDATES = 5;
-const DEFAULT_WINDOW_MS = 20_100;
+export const DEFAULT_MAX_UPDATES = 5;
+export const DEFAULT_WINDOW_MS = 20_100;
 const DEFAULT_DRIFT_THRESHOLD_MS = 1000;
 
 /**
  * Sends the newest desired presence to Discord while respecting its limit of
  * five updates per 20 seconds.
  *
- * When a slot is available the current desired activity goes out immediately.
- * If several lyric lines pass while no slot is free, they are skipped and the
- * next slot sends whatever line is current *then* — never a stale backlog.
+ * The lyric planner groups upcoming lines so a slot is normally free when the
+ * next block starts. This class is the safety net: if a slot is open the newest
+ * desired activity goes out at once, and if several changes still pass while
+ * no slot is free they are skipped and the next slot sends whatever is current
+ * *then* — never a stale backlog.
  */
 export class PresencePublisher {
   private readonly sender: PresenceSender;
@@ -90,6 +92,12 @@ export class PresencePublisher {
       clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  /** Send times that still count against the rate limit, oldest first. */
+  getRecentSends(): number[] {
+    const now = this.now();
+    return this.sentAt.filter((sent) => now - sent < this.windowMs);
   }
 
   getStatus(): PublisherStatus {
