@@ -89,6 +89,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
 
   let lyricRequests = 0;
   let artworkRequests = 0;
+  let deezerRequests = 0;
 
   const { fetchImpl } = makeFetchSpy((url) => {
     if (url.origin === 'https://lrclib.net' && url.pathname === '/api/get') {
@@ -104,6 +105,12 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
         duration: 200,
         syncedLyrics: '[00:00.00]Intro line\n[00:08.00]First sung line\n[00:30.00]Second sung line',
       });
+    }
+    if (url.origin === 'https://api.deezer.com' && url.pathname === '/search') {
+      deezerRequests++;
+      assert.equal(url.searchParams.get('q'), 'Test Song Test Artist');
+      // No Deezer match: the app should fall through to the iTunes fallback.
+      return jsonResponse({ data: [] });
     }
     if (url.origin === 'https://itunes.apple.com' && url.pathname === '/search') {
       artworkRequests++;
@@ -247,6 +254,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(live.nowPlaying?.lyrics.detail, 'Test Song — Test Artist');
   assert.equal(lyricRequests, 1);
   assert.equal(artworkRequests, 1);
+  assert.equal(deezerRequests, 1);
 
   // --- Preferences and lyric delay ------------------------------------------
   const delayedResponse = await postJson(base, '/api/config', { lyricDelayMs: 3000 });
@@ -281,6 +289,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal((await getState()).nowPlaying?.lyrics.line, 'First sung line');
   assert.equal(lyricRequests, 1);
   assert.equal(artworkRequests, 1);
+  assert.equal(deezerRequests, 1);
 
   // --- Ads, silence and coming back -----------------------------------------
   source.emit({ state: 'ad', title: 'Advertisement', artist: 'Spotify' });
@@ -351,6 +360,7 @@ test('LiltApp waits for slower lyrics and still shows the song when lyrics fail'
       });
     }
     if (url.origin === 'https://lrclib.net') return jsonResponse([], 200);
+    if (url.origin === 'https://api.deezer.com') return jsonResponse({ data: [] });
     if (url.origin === 'https://itunes.apple.com') {
       return jsonResponse({ results: [] });
     }
@@ -387,4 +397,61 @@ test('LiltApp waits for slower lyrics and still shows the song when lyrics fail'
   assert.equal(unavailable.nowPlaying?.lyrics.line, 'Lyrics not available');
   assert.equal(unavailable.nowPlaying?.track.title, 'Test Song');
   assert.equal(unavailable.nowPlaying?.track.artworkUrl, '');
+});
+
+test('LiltApp retries a failed cover art lookup and attaches the art when it recovers', async (t: TestContext) => {
+  const tmp = makeTempDir('app-art-retry');
+  t.after(tmp.cleanup);
+
+  let artworkCalls = 0;
+  let up = false;
+  const { fetchImpl } = makeFetchSpy((url) => {
+    if (url.origin === 'https://lrclib.net' && url.pathname === '/api/get') {
+      return new Response(null, { status: 404 });
+    }
+    if (url.origin === 'https://lrclib.net') return jsonResponse([]);
+    if (url.origin === 'https://api.deezer.com' || url.origin === 'https://itunes.apple.com') {
+      artworkCalls++;
+      if (!up) return jsonResponse({}, 503);
+      if (url.origin === 'https://api.deezer.com') {
+        return jsonResponse({
+          data: [
+            {
+              title: 'Test Song',
+              artist: { name: 'Test Artist' },
+              album: { cover_xl: 'https://cdn.test/cover.jpg' },
+            },
+          ],
+        });
+      }
+      return jsonResponse({ results: [] });
+    }
+    throw new Error(`Unexpected request: ${url.href}`);
+  });
+
+  const store = new Store(tmp.dir);
+  const source = new FakePlaybackSource();
+  const app = new LiltApp({ store, log: silentLog, assets: ASSETS, port: 0, fetchImpl, playbackSource: source });
+  await app.start();
+  t.after(async () => {
+    await app.stop();
+  });
+
+  source.emit();
+  await waitFor(async () => {
+    const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
+    return state.nowPlaying?.track.artworkUrl === '' && artworkCalls === 2;
+  }, 'initial artwork failure handled');
+
+  up = true;
+  await waitFor(
+    async () => {
+      const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
+      return state.nowPlaying?.track.artworkUrl === 'https://cdn.test/cover.jpg';
+    },
+    'artwork retry succeeds',
+    8000,
+    50,
+  );
+  assert.equal(artworkCalls, 3, 'the retry succeeded on the first provider');
 });

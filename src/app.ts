@@ -27,6 +27,8 @@ export const DEFAULT_DASHBOARD_PORT = 43820;
 const TICK_MS = 100;
 const LOADING_HOLD_MS = 1500;
 const LYRIC_RETRY_MS = 20_000;
+const ARTWORK_RETRY_MS = 3000;
+const MAX_ARTWORK_RETRIES = 2;
 const TEST_PRESENCE_MS = 8000;
 
 export function resolveDashboardPort(): number {
@@ -109,6 +111,9 @@ export class LiltApp {
   private lyricRetryTimer: NodeJS.Timeout | null = null;
   private currentArtwork: { key: string; url: string } | null = null;
   private artworkSequence = 0;
+  private artworkRetries = 0;
+  private artworkRetryTimer: NodeJS.Timeout | null = null;
+  private artworkLookupFailed = false;
   private testUntilEpoch = 0;
 
   private started = false;
@@ -123,7 +128,9 @@ export class LiltApp {
     this.config = options.store.loadConfig();
 
     this.lyrics = new LyricsService(lrclibFetcher({ fetchImpl: this.fetchImpl }), this.log);
-    this.artwork = new ArtworkService(this.fetchImpl);
+    this.artwork = new ArtworkService(this.fetchImpl, 100, (track, error) =>
+      this.onArtworkFailure(track, error),
+    );
     this.publisher = new PresencePublisher({
       sender: {
         sendActivity: (activity) => this.discord?.sendActivity(activity) ?? false,
@@ -306,8 +313,11 @@ export class LiltApp {
     });
   }
 
-  private beginArtworkLookup(track: Track): void {
+  private beginArtworkLookup(track: Track, isRetry = false): void {
     const key = trackKey(track);
+    if (!isRetry) this.artworkRetries = 0;
+    this.artworkLookupFailed = false;
+    this.clearArtworkRetryTimer();
     const sequence = ++this.artworkSequence;
     this.currentArtwork = null;
 
@@ -315,10 +325,52 @@ export class LiltApp {
     void this.artwork.get(track).then((url) => {
       if (sequence !== this.artworkSequence) return;
       if (!this.playback || trackKey(this.playback.track) !== key) return;
-      if (!url) return;
+      if (!url) {
+        if (!this.artworkLookupFailed && track.kind === 'track') {
+          this.log.info(`No cover art found for ${track.artist} — ${track.title}.`);
+        }
+        return;
+      }
       this.currentArtwork = { key, url };
       this.tick();
+      if (track.kind === 'track') {
+        this.log.info(`Cover art found for ${track.artist} — ${track.title}.`);
+      }
     });
+  }
+
+  private onArtworkFailure(track: Track, error: unknown): void {
+    const key = trackKey(track);
+    if (!this.playback || trackKey(this.playback.track) !== key) return;
+    this.artworkLookupFailed = true;
+    const detail = error instanceof Error ? error.message : String(error);
+    if (this.artworkRetries >= MAX_ARTWORK_RETRIES) {
+      this.log.warn(`Cover art lookup failed for ${track.artist} — ${track.title}: ${detail}`);
+      return;
+    }
+    this.log.warn(`Cover art lookup failed for ${track.artist} — ${track.title}: ${detail} Retrying shortly.`);
+    this.scheduleArtworkRetry(track, key, this.artworkSequence);
+  }
+
+  private scheduleArtworkRetry(track: Track, key: string, sequence: number): void {
+    this.clearArtworkRetryTimer();
+    const delay = ARTWORK_RETRY_MS * (this.artworkRetries + 1);
+    this.artworkRetryTimer = setTimeout(() => {
+      this.artworkRetryTimer = null;
+      if (sequence !== this.artworkSequence) return;
+      if (!this.playback || trackKey(this.playback.track) !== key) return;
+      this.artworkRetries++;
+      this.log.info(`Retrying cover art lookup for ${track.artist} — ${track.title}.`);
+      this.beginArtworkLookup(track, true);
+    }, delay);
+    this.artworkRetryTimer.unref?.();
+  }
+
+  private clearArtworkRetryTimer(): void {
+    if (this.artworkRetryTimer) {
+      clearTimeout(this.artworkRetryTimer);
+      this.artworkRetryTimer = null;
+    }
   }
 
   private scheduleLyricRetry(track: Track, key: string): void {
@@ -348,6 +400,8 @@ export class LiltApp {
   }
 
   private clearArtworkState(): void {
+    this.clearArtworkRetryTimer();
+    this.artworkRetries = 0;
     this.artworkSequence++;
     this.currentArtwork = null;
   }

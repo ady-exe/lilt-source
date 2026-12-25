@@ -7,7 +7,7 @@ lines of the activity card (`I've been on my own` / `for long enough`) so it
 stays whole on phone and PC, and fast lyrics can appear as a compact group of
 lines capped to fit.
 
-Version **1.2.1** works with a **free Spotify account**. It needs no Spotify
+Version **1.2.2** works with a **free Spotify account**. It needs no Spotify
 Premium, no Spotify Developer application, no Client ID and no Spotify login: it
 reads the Spotify **desktop app's** Windows media session on the same PC.
 
@@ -51,7 +51,7 @@ on the same PC with any Spotify account (free is fine).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 99 tests in 11 files, no network or real Discord/Spotify needed
+npm test           # 109 tests in 11 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt)
 ```
@@ -72,10 +72,10 @@ the built app while the Spotify desktop app plays and watch `/api/state`.
    then writes `dist/SHA256SUMS.txt` and `dist/LICENSE.txt`.
    Use `--skip-icon` to skip the browser/icon step.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.2.1`.
+   source repo, e.g. `git tag v1.2.2`.
 4. Copy the public files to the release repository working copy
    (`C:\Users\rosea\Projects\lilt-public`), commit and push it, then create the GitHub
-   release `v1.2.1` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.2.2` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
@@ -93,7 +93,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
                      ┌──────────────────────────────────────────────▶ LocalPlayer
                      │                                                      │ SmtcSample
                      │                                                      v
-               LRCLIB  ◀── LyricsService ◀────────────────────────── LiltApp ──▶ ArtworkService ──▶ iTunes Search API
+               LRCLIB  ◀── LyricsService ◀────────────────────────── LiltApp ──▶ ArtworkService ──▶ Deezer / iTunes Search API
                                                                     │
                                                                     v
                                                           LyricGrouper ──▶ PresencePublisher
@@ -142,16 +142,26 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
    multiple stamps per line, `[offset]`, and strips enhanced word tags); empty
    lines are breaks. `service.ts` caches by track key (LRU, 100 tracks), shares
    in-flight lookups and does not cache errors, so the app can retry after 20 s.
-3. **Cover art** (`src/artwork.ts`) — a best-effort iTunes Search API lookup
-   (`itunes.apple.com/search`, `media=music&entity=song&limit=10`) using cleaned
-   title and primary artist. `pickArtwork` only accepts a result when the title and
-   artist both match confidently (normalised, accents stripped, collaboration
-   credits contained in each other), upgrades the `100x100bb` URL to `600x600bb`
-   over `https`, and otherwise returns an empty string. `ArtworkService` caches hits
-   *and* misses (LRU, 100 tracks), shares in-flight requests and does not cache
-   failures. `LiltApp` looks art up alongside lyrics, attaches it to the displayed
-   track (`currentArtwork` + `artworkSequence`) and ticks when it arrives; no match
-   or a network error simply means no art.
+3. **Cover art** (`src/artwork.ts`) — a best-effort lookup with two keyless
+   search APIs: Deezer first (`api.deezer.com/search`, `limit=25`), then Apple's
+   iTunes Search API (`itunes.apple.com/search`, `media=music&entity=song&limit=25`)
+   as a fallback, using the cleaned title and primary artist with a `Lilt/...`
+   User-Agent and a 5 s timeout per provider. Matching is strict (`pickDeezerArtwork`
+   / `pickArtwork`): both the title and artist must match confidently, with
+   Unicode-aware normalisation (accents, apostrophes and punctuation folded,
+   non-Latin scripts kept, censored `*` titles matched as bounded wildcards).
+   An exact title wins; then a version-stripped fallback ignores trailing
+   remix, sped-up, slowed, acoustic, instrumental and "from …" tags without
+   touching ordinary words like "With". Only `https` artwork is accepted; iTunes
+   `artworkUrl100`/`60`/`30` URLs are upgraded to `600x600bb` and Deezer uses its
+   largest cover. `ArtworkService` caches hits *and* misses (LRU, 100 tracks) and
+   shares in-flight requests. A lookup only resolves to a cached miss when every
+   provider answered cleanly with no match; if any provider failed and no art was
+   found it rejects, so the miss is not remembered. `LiltApp` looks art up
+   alongside lyrics, logs the found/miss/failure result, retries a failed lookup
+   twice with backoff (3 s, 6 s), attaches art to the displayed track
+   (`currentArtwork` + `artworkSequence`) and ticks when it arrives; a clean miss
+   or exhausted retries simply means no art.
 4. **Choosing and grouping lines** (`src/nowPlaying.ts`, `src/presence/planner.ts`)
    — `findActiveLine` picks the last line at or before `position − lyricDelayMs`
    for the dashboard. Positive delay shows lyrics later, negative earlier (±5 s
@@ -232,7 +242,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric and artwork loading/hold/retry rules, and the backend methods. |
 | `src/local/smtc.ts` | Embedded PowerShell SMTC helper script, JSON line parser (`parseSmtcLine`), sample → `PlayerUpdate` mapping (`updateFromSample`), Spotify search URL builder. |
 | `src/local/player.ts` | `SmtcProcess` (spawn, restart, generation guards, command line), `LocalPlayer` (transport-delay stamping, status), `PlaybackSource` interface for tests. |
-| `src/artwork.ts` | iTunes Search API lookup, strict `pickArtwork` matcher, `ArtworkService` LRU cache. |
+| `src/artwork.ts` | Deezer + iTunes Search API lookup, strict `pickDeezerArtwork`/`pickArtwork` matchers, `ArtworkService` LRU cache. |
 | `src/types.ts` | Shared types: `Track`, `PlaybackSnapshot`, `PlayerUpdate`, `SpotifyStatus`, `DiscordStatus`, lyrics results. |
 | `src/config.ts` | Defaults, `normalizeConfig`, `validateConfigPatch`, display strings. Ignores legacy `spotifyClientId`. |
 | `src/store.ts` | Atomic JSON reads/writes for config, log path, platform data folders; deletes legacy `secrets.json`. |
@@ -297,13 +307,16 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 
 ## Network calls
 
-Lilt contacts only two external services, both with plain song metadata and no
+Lilt contacts only three external services, with plain song metadata and no
 account identifiers:
 
 - LRCLIB (`lrclib.net`) — title, artist, album and duration to look up synced lyrics.
-- Apple iTunes Search API (`itunes.apple.com`) — cleaned title and artist to look
-  up cover art; the chosen image is then loaded from Apple's image CDN by Discord
-  (and by the dashboard).
+- Deezer (`api.deezer.com`) — cleaned title and artist to look up cover art; the
+  chosen image is then loaded from Deezer's image CDN by Discord (and by the
+  dashboard).
+- Apple iTunes Search API (`itunes.apple.com`) — fallback cover-art lookup with
+  cleaned title and artist; the chosen image is then loaded from Apple's image CDN
+  by Discord (and by the dashboard).
 
 Lilt never contacts `spotify.com`, `accounts.spotify.com` or any Lilt server.
 
