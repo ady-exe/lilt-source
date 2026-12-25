@@ -1,5 +1,5 @@
 import type { LyricLine } from '../types.ts';
-import { MAX_TEXT, truncate } from './activity.ts';
+import { MAX_LYRIC_TEXT, truncate } from './activity.ts';
 import { DEFAULT_MAX_UPDATES, DEFAULT_WINDOW_MS } from './publisher.ts';
 
 /** One stretch of the lyric timeline with a single text on Discord. */
@@ -26,7 +26,7 @@ export interface PlanOptions {
 export const DEFAULT_PLAN_OPTIONS: PlanOptions = {
   maxUpdates: DEFAULT_MAX_UPDATES,
   windowMs: DEFAULT_WINDOW_MS,
-  maxText: MAX_TEXT,
+  maxText: MAX_LYRIC_TEXT,
   horizonMs: DEFAULT_WINDOW_MS + 5_000,
   maxUnits: 64,
   maxBlockUnits: 16,
@@ -229,10 +229,11 @@ function preferFallback(next: number, state: SearchState, current: FallbackChoic
  * cheapest option, so the planner looks ahead over the next window and chooses
  * a partition of the upcoming lines into blocks such that every block boundary
  * falls on a free update slot. Lines inside a block share one status ("line a,
- * line b, …"), limited to Discord's 128-character state. The search minimises
- * how early future lines are revealed, which keeps slow songs line-by-line and
- * packs lines only where the update budget requires it. The first block of that
- * plan is returned; the caller re-plans once that block has played out.
+ * line b, …"), limited to the two short lines Discord's card can show (about
+ * 34 characters each, 68 in total). The search minimises how early future
+ * lines are revealed, which keeps slow songs line-by-line and packs lines only
+ * where the update budget requires it. The first block of that plan is
+ * returned; the caller re-plans once that block has played out.
  */
 export function planLyricBlock(
   units: readonly LyricUnit[],

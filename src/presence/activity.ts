@@ -4,6 +4,14 @@ import type { Track } from '../types.ts';
 export const MAX_TEXT = 128;
 export const MAX_BUTTON_LABEL = 32;
 
+/**
+ * Discord draws the activity card's two text lines on one line each before
+ * clipping them with an ellipsis. About this many characters fit on each.
+ */
+export const CARD_LINE_TEXT = 34;
+/** A lyric that is too wide for one card line can use both. */
+export const MAX_LYRIC_TEXT = CARD_LINE_TEXT * 2;
+
 export interface ActivityPayload {
   /** 2 = Listening, so the status reads "Listening to <app name>". */
   type: 2;
@@ -59,21 +67,71 @@ function atLeastTwo(value: string, fallback: string): string {
   return Array.from(safe).length >= 2 ? safe : `${safe} `;
 }
 
+const BREAK_AFTER = new Set([',', ';', ':', '.', '!', '?', '…']);
+
 /**
- * Build the activity shown on Discord:
+ * Break lyric text that is wider than one Discord card line into two lines
+ * that each fit. Spaces are preferred, and breaks after punctuation win when
+ * they are nearly as balanced. Text that already fits returns null; anything
+ * longer than both lines is cut with an ellipsis first.
+ */
+export function splitCardLines(value: string, lineLength: number = CARD_LINE_TEXT): [string, string] | null {
+  const limit = Math.max(4, Math.floor(lineLength));
+  const characters = Array.from(truncate(tidy(value), limit * 2));
+  const length = characters.length;
+  if (length <= limit) return null;
+
+  // Space split: the space itself is dropped and each side must still be at
+  // least two characters for Discord.
+  let best: { index: number; cost: number } | null = null;
+  for (let index = 2; index <= length - 3; index++) {
+    if (characters[index] !== ' ') continue;
+    const topLength = index;
+    const bottomLength = length - index - 1;
+    if (topLength > limit || bottomLength > limit) continue;
+    const punctuation = BREAK_AFTER.has(characters[index - 1] ?? '');
+    const cost = Math.max(topLength, bottomLength) - (punctuation ? 2 : 0);
+    // On a tie, let the top line take the longer piece: "I've been on my own"
+    // over "for long enough" reads more naturally than the other way round.
+    if (!best || cost <= best.cost) best = { index, cost };
+  }
+
+  if (best) {
+    const top = characters.slice(0, best.index).join('').trimEnd();
+    const bottom = characters.slice(best.index + 1).join('').trimStart();
+    return [top, bottom];
+  }
+
+  // No usable space: split by character count without cutting a surrogate pair.
+  const index = Math.min(limit, Math.max(length - limit, Math.floor(length / 2)));
+  return [characters.slice(0, index).join('').trimEnd(), characters.slice(index).join('').trimStart()];
+}
+
+/**
+ * Build the activity shown on Discord.
+ *
+ * Normally the card reads:
  *   line 1 (details): "Song Title — Artist"
  *   line 2 (state):   the lyric line that is playing right now
- * The album cover is the large image, the album name is its hover text, and
- * when playing a progress bar is attached from the current position.
+ *
+ * Discord clips each card line with an ellipsis when it gets long. A lyric
+ * that is wider than one card line therefore takes both lines — split into
+ * two balanced halves — and the song and artist move to the cover's hover
+ * text. The album cover is the large image, and when playing a progress bar
+ * is attached from the current position.
  */
 export function buildActivity(input: ActivityInput): ActivityResult {
   const title = tidy(input.track.title) || 'Unknown track';
   const artist = tidy(input.track.artist) || 'Unknown artist';
   const album = tidy(input.track.album);
   const link = /^https:\/\//.test(input.track.url) ? input.track.url : '';
+  const label = truncate(`${title} — ${artist}`, MAX_TEXT);
+  const lyric = tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪';
+  const twoLines = splitCardLines(lyric);
 
-  const details = atLeastTwo(truncate(`${title} — ${artist}`), 'Lilt');
-  const state = atLeastTwo(truncate(tidy(input.line) || tidy(input.instrumentalText)), '♪ ♪');
+  const details = atLeastTwo(truncate(twoLines ? twoLines[0] : label, MAX_TEXT), 'Lilt');
+  const state = atLeastTwo(truncate(twoLines ? twoLines[1] : lyric, MAX_TEXT), '♪ ♪');
+  const hover = twoLines ? label : album || artist || label;
 
   const payload: ActivityPayload = {
     type: 2,
@@ -85,7 +143,7 @@ export function buildActivity(input: ActivityInput): ActivityResult {
   if (input.track.artworkUrl) {
     payload.assets = {
       large_image: input.track.artworkUrl,
-      large_text: atLeastTwo(truncate(album || artist || details), 'Album artwork'),
+      large_text: atLeastTwo(truncate(hover, MAX_TEXT), 'Album artwork'),
     };
     if (input.links && link) payload.assets.large_url = link;
   }

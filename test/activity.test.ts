@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_BUTTON_LABEL, MAX_TEXT, buildActivity, buildTestActivity, truncate } from '../src/presence/activity.ts';
+import {
+  CARD_LINE_TEXT,
+  MAX_BUTTON_LABEL,
+  MAX_LYRIC_TEXT,
+  MAX_TEXT,
+  buildActivity,
+  buildTestActivity,
+  splitCardLines,
+  truncate,
+} from '../src/presence/activity.ts';
 import type { Track } from '../src/types.ts';
 
 const track: Track = {
@@ -111,17 +120,115 @@ test('truncate cuts long text to the Discord limit without splitting emoji', () 
   assert.equal(truncate('a'.repeat(10), MAX_BUTTON_LABEL), 'a'.repeat(10));
 });
 
-test('buildActivity truncates long titles and lyrics to 128 characters', () => {
+test('splitCardLines leaves text that fits one card line alone', () => {
+  assert.equal(CARD_LINE_TEXT, 34);
+  assert.equal(MAX_LYRIC_TEXT, 68);
+  assert.equal(splitCardLines('Hello world'), null);
+  assert.equal(splitCardLines('a'.repeat(CARD_LINE_TEXT)), null);
+  assert.equal(splitCardLines('  a'.repeat(10)), null, 'whitespace is tidied before measuring');
+});
+
+test('splitCardLines prefers a balanced word break and fits each half', () => {
+  const line = 'Hello world this is a longer lyric line';
+  assert.equal(Array.from(line).length, 39);
+  assert.deepEqual(splitCardLines(line), ['Hello world this is', 'a longer lyric line']);
+
+  const awkward = 'Supercalifragilisticexpialidociousandthensome';
+  const halves = splitCardLines(awkward);
+  assert.ok(halves, 'text with no spaces still splits');
+  assert.equal(halves[0] + halves[1], awkward, 'a hard split keeps every character');
+  assert.ok(Array.from(halves[0]).length <= CARD_LINE_TEXT);
+  assert.ok(Array.from(halves[1]).length <= CARD_LINE_TEXT);
+
+  // A word break after punctuation can win over a slightly more even break.
+  const punctuated = `${'abcdefghijklmnopq'}, x abcdefghijklmnopqrs`;
+  assert.equal(Array.from(punctuated).length, 40);
+  assert.deepEqual(splitCardLines(punctuated), ['abcdefghijklmnopq,', 'x abcdefghijklmnopqrs']);
+
+  // An even split on either side of the middle puts the longer piece on top.
+  assert.deepEqual(splitCardLines("I've been on my own for long enough"), ["I've been on my own", 'for long enough']);
+});
+
+test('splitCardLines caps text at 68 code points and keeps emoji whole', () => {
+  const exact = 'a'.repeat(MAX_LYRIC_TEXT);
+  assert.deepEqual(splitCardLines(exact), ['a'.repeat(CARD_LINE_TEXT), 'a'.repeat(CARD_LINE_TEXT)]);
+
+  const slightlyLong = 'b'.repeat(MAX_LYRIC_TEXT + 1);
+  const cut = splitCardLines(slightlyLong);
+  assert.ok(cut);
+  assert.equal(cut[0] + cut[1], `${'b'.repeat(MAX_LYRIC_TEXT - 1)}…`);
+  assert.equal(Array.from(cut[0]).length, CARD_LINE_TEXT);
+  assert.equal(Array.from(cut[1]).length, CARD_LINE_TEXT);
+
+  const words = 'One, two, three, four, five, six, seven';
+  const wordHalves = splitCardLines(words);
+  assert.ok(wordHalves);
+  assert.equal(`${wordHalves[0]} ${wordHalves[1]}`, words, 'a word break keeps all the words');
+
+  const emoji = '😀'.repeat(40);
+  const emojiHalves = splitCardLines(emoji);
+  assert.ok(emojiHalves);
+  assert.equal(Array.from(emojiHalves[0]).length, 20);
+  assert.equal(Array.from(emojiHalves[1]).length, 20);
+  assert.equal(emojiHalves[0].length, 40, 'no broken surrogate pairs');
+  assert.equal(emojiHalves[1].length, 40, 'no broken surrogate pairs');
+});
+
+test('buildActivity uses both card lines for a long lyric and moves the song to the cover hover', () => {
+  const line = 'Hello world this is a longer lyric line';
+  const result = buildActivity(input({ line }));
+
+  assert.equal(result.payload.details, 'Hello world this is');
+  assert.equal(result.payload.state, 'a longer lyric line');
+  assert.deepEqual(result.payload.assets, {
+    large_image: 'https://img.test/cover.jpg',
+    large_text: 'Neon Skyline — The Example',
+    large_url: track.url,
+  });
+  assert.equal(result.payload.details_url, track.url);
+  assert.deepEqual(result.payload.buttons, [{ label: 'Listen on Spotify', url: track.url }]);
+
+  const exact = buildActivity(input({ line: 'a'.repeat(CARD_LINE_TEXT) }));
+  assert.equal(exact.payload.details, 'Neon Skyline — The Example', 'one full card line stays in the normal layout');
+  assert.equal(exact.payload.state, 'a'.repeat(CARD_LINE_TEXT));
+  assert.equal(exact.payload.assets?.large_text, 'Midnight Drive');
+});
+
+test('buildActivity splits very long and emoji lyrics without exceeding either card line', () => {
+  const long = buildActivity(input({ line: 'L'.repeat(300) }));
+  assert.equal(Array.from(long.payload.details).length, CARD_LINE_TEXT);
+  assert.equal(Array.from(long.payload.state).length, CARD_LINE_TEXT);
+  assert.ok(long.payload.state.endsWith('…'));
+  assert.equal(long.payload.assets?.large_text, 'Neon Skyline — The Example');
+
+  const emoji = buildActivity(input({ line: '😀'.repeat(40) }));
+  assert.equal(Array.from(emoji.payload.details ?? '').length, 20);
+  assert.equal(Array.from(emoji.payload.state).length, 20);
+  assert.equal(emoji.payload.details?.length, 40, 'no broken surrogate pairs');
+  assert.equal(emoji.payload.state.length, 40, 'no broken surrogate pairs');
+  assert.equal(emoji.payload.assets?.large_text, 'Neon Skyline — The Example');
+});
+
+test('buildActivity truncates long titles and keeps the album hover when the lyric fits one line', () => {
   const result = buildActivity(
     input({
       track: { ...track, title: 'T'.repeat(100), artist: 'A'.repeat(100) },
-      line: 'L'.repeat(300),
+      line: 'Short lyric',
     }),
   );
   assert.equal(Array.from(result.payload.details).length, MAX_TEXT);
   assert.ok(result.payload.details.endsWith('…'));
-  assert.equal(Array.from(result.payload.state).length, MAX_TEXT);
-  assert.ok(result.payload.state.endsWith('…'));
+  assert.equal(result.payload.state, 'Short lyric');
+  assert.equal(result.payload.assets?.large_text, 'Midnight Drive');
+
+  const twoLines = buildActivity(
+    input({
+      track: { ...track, title: 'T'.repeat(100), artist: 'A'.repeat(100) },
+      line: 'Hello world this is a longer lyric line',
+    }),
+  );
+  assert.equal(Array.from(twoLines.payload.assets?.large_text ?? '').length, MAX_TEXT);
+  assert.ok(twoLines.payload.assets?.large_text?.endsWith('…'));
 });
 
 test('the signature ignores timestamps but tracks what is shown', () => {
