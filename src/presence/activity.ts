@@ -1,4 +1,4 @@
-import type { StatusDisplay } from '../config.ts';
+import { DEFAULT_STATUS_DISPLAY, type StatusDisplay } from '../config.ts';
 import type { Track } from '../types.ts';
 
 /** Discord Rich Presence limits. */
@@ -7,12 +7,19 @@ export const MAX_BUTTON_LABEL = 32;
 
 /**
  * Discord's status_display_type values: which activity field is shown after
- * "Listening to…" in the member list.
+ * "Listening to…" in server and DM member lists.
+ *
+ * Lilt's two content choices ("song" and "lyric") always put the featured
+ * content in `details`, so both use type 2 (details). "app" keeps the same
+ * lyric-first card but asks Discord to show the app name instead (type 0).
+ * Type 1 (state) is intentionally unused: it would show the bottom line while
+ * the card still led with a different line, which is exactly the mismatch the
+ * content choices remove.
  */
 export const STATUS_DISPLAY_TYPE: Record<StatusDisplay, 0 | 1 | 2> = {
-  name: 0,
-  state: 1,
-  details: 2,
+  song: 2,
+  lyric: 2,
+  app: 0,
 };
 
 /**
@@ -23,14 +30,16 @@ export const CARD_LINE_TEXT = 34;
 /** A lyric that is too wide for one card line can use both. */
 export const MAX_LYRIC_TEXT = CARD_LINE_TEXT * 2;
 
+/** Artwork-only updates wait while this many sends are in Discord's window. */
+export const ARTWORK_DEFER_MIN_SENDS = 2;
+
 export interface ActivityPayload {
   /** 2 = Listening, so the status reads "Listening to <app name>". */
   type: 2;
   details: string;
   state: string;
   /**
-   * 0 = app name, 1 = state (the lyric), 2 = details (the song). Defaults to
-   * details, which is how Lilt has always looked in the member list.
+   * 0 = app name, 1 = state, 2 = details. See STATUS_DISPLAY_TYPE above.
    */
   status_display_type: 0 | 1 | 2;
   assets?: {
@@ -39,6 +48,7 @@ export interface ActivityPayload {
     large_url?: string;
   };
   details_url?: string;
+  state_url?: string;
   buttons?: Array<{ label: string; url: string }>;
   timestamps?: { start: number; end: number };
 }
@@ -61,8 +71,31 @@ export interface ActivityInput {
   listenButton: boolean;
   links: boolean;
   instrumentalText: string;
-  /** Defaults to "details" to match the original member-list status. */
+  /** Defaults to "lyric", the lyric-first layout. */
   statusDisplay?: StatusDisplay;
+}
+
+/** A small, display-ready description of the activity for the dashboard. */
+export interface DiscordPreview {
+  statusDisplay: StatusDisplay;
+  /** Text Discord shows after "Listening to " in server and DM member lists. */
+  statusLine: string;
+  /** Top line of the activity card. */
+  details: string;
+  /** Bottom line of the activity card. */
+  state: string;
+  artworkUrl: string | null;
+  progress: boolean;
+  button: boolean;
+  /** True when this preview was built from a sample track instead of playback. */
+  example: boolean;
+}
+
+export interface PreviewOptions {
+  /** The app name Discord shows for the "app" choice. */
+  appName?: string;
+  /** True when the activity is a built-in sample rather than a playing track. */
+  example?: boolean;
 }
 
 /** Cut text to Discord's limit without splitting emoji or other surrogate pairs. */
@@ -124,36 +157,63 @@ export function splitCardLines(value: string, lineLength: number = CARD_LINE_TEX
 }
 
 /**
- * Build the activity shown on Discord.
+ * Build the activity shown on Discord. The preference picks what leads the
+ * card and the member list:
  *
- * Normally the card reads:
- *   line 1 (details): "Song Title — Artist"
- *   line 2 (state):   the lyric line that is playing right now
+ * - `song`: the card always reads `Title — Artist` on top and the current
+ *   lyric (clipped to one card line) below. The album is the cover hover.
+ * - `lyric` (default): a lyric that fits one card line reads on top with
+ *   `Title — Artist` below; a longer lyric is split across both lines and
+ *   `Title — Artist` moves to the cover hover. Member lists show the lyric.
+ * - `app`: the same lyric-first card as `lyric`, but member lists show the
+ *   Discord app name ("Listening to Lilt") instead of the lyric.
  *
- * Discord clips each card line with an ellipsis when it gets long. A lyric
- * that is wider than one card line therefore takes both lines — split into
- * two balanced halves — and the song and artist move to the cover's hover
- * text. The album cover is the large image, and when playing a progress bar
+ * Discord clips each card line with an ellipsis when it gets long, so the
+ * layout for each preference is fixed: lines never swap places while a song
+ * plays. The album cover is the large image, and when playing a progress bar
  * is attached from the current position.
  */
 export function buildActivity(input: ActivityInput): ActivityResult {
+  const display = input.statusDisplay ?? DEFAULT_STATUS_DISPLAY;
   const title = tidy(input.track.title) || 'Unknown track';
   const artist = tidy(input.track.artist) || 'Unknown artist';
   const album = tidy(input.track.album);
   const link = /^https:\/\//.test(input.track.url) ? input.track.url : '';
   const label = truncate(`${title} — ${artist}`, MAX_TEXT);
   const lyric = tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪';
-  const twoLines = splitCardLines(lyric);
 
-  const details = atLeastTwo(truncate(twoLines ? twoLines[0] : label, MAX_TEXT), 'Lilt');
-  const state = atLeastTwo(truncate(twoLines ? twoLines[1] : lyric, MAX_TEXT), '♪ ♪');
-  const hover = twoLines ? label : album || artist || label;
+  let details: string;
+  let state: string;
+  let hover: string;
+
+  if (display === 'song') {
+    details = label;
+    state = truncate(lyric, CARD_LINE_TEXT);
+    hover = album || artist || label;
+  } else if (Array.from(lyric).length <= CARD_LINE_TEXT) {
+    details = lyric;
+    state = label;
+    hover = album || artist || label;
+  } else {
+    const twoLines = splitCardLines(lyric);
+    if (twoLines) {
+      details = twoLines[0];
+      state = twoLines[1];
+    } else {
+      details = lyric;
+      state = label;
+    }
+    hover = label;
+  }
+
+  details = atLeastTwo(truncate(details, MAX_TEXT), 'Lilt');
+  state = atLeastTwo(truncate(state, MAX_TEXT), '♪ ♪');
 
   const payload: ActivityPayload = {
     type: 2,
     details,
     state,
-    status_display_type: STATUS_DISPLAY_TYPE[input.statusDisplay ?? 'details'],
+    status_display_type: STATUS_DISPLAY_TYPE[display],
   };
 
   if (input.track.artworkUrl) {
@@ -163,7 +223,10 @@ export function buildActivity(input: ActivityInput): ActivityResult {
     };
     if (input.links && link) payload.assets.large_url = link;
   }
-  if (input.links && link) payload.details_url = link;
+  if (input.links && link) {
+    payload.details_url = link;
+    payload.state_url = link;
+  }
   if (input.listenButton && link) {
     payload.buttons = [{ label: truncate('Listen on Spotify', MAX_BUTTON_LABEL), url: link }];
   }
@@ -182,8 +245,56 @@ export function buildActivity(input: ActivityInput): ActivityResult {
   return { payload, signature, startEpochMs };
 }
 
+/** Describe how an activity looks in the dashboard preview. */
+export function previewActivity(
+  result: ActivityResult,
+  statusDisplay: StatusDisplay,
+  options: PreviewOptions = {},
+): DiscordPreview {
+  const payload = result.payload;
+  return {
+    statusDisplay,
+    // Discord shows the app name for type 0 and `details` for type 2.
+    statusLine: statusDisplay === 'app' ? (options.appName ?? 'Lilt') : payload.details,
+    details: payload.details,
+    state: payload.state,
+    artworkUrl: payload.assets?.large_image ?? null,
+    progress: payload.timestamps !== undefined,
+    button: (payload.buttons?.length ?? 0) > 0,
+    example: options.example ?? false,
+  };
+}
+
+/**
+ * Whether `next` differs from `previous` only in its artwork block (image,
+ * hover text or artwork link). Such updates are cosmetic and can safely wait
+ * for a quieter moment; every other change is treated as essential.
+ */
+export function isArtworkOnlyChange(previous: ActivityResult | null, next: ActivityResult | null): boolean {
+  if (!previous || !next) return false;
+  if (previous.signature === next.signature) return false;
+  if (previous.startEpochMs !== next.startEpochMs) return false;
+  const { assets: _previousAssets, ...previousRest } = previous.payload;
+  const { assets: _nextAssets, ...nextRest } = next.payload;
+  return JSON.stringify(previousRest) === JSON.stringify(nextRest);
+}
+
+/**
+ * Cosmetic artwork updates are deferred once two or more updates are already
+ * in Discord's 20.1 s window. With fewer sends an extra one cannot crowd out
+ * the lyric plan; above that, the artwork rides along with the next lyric,
+ * config or other essential update instead of shifting the plan.
+ */
+export function shouldDeferArtworkChange(
+  previous: ActivityResult | null,
+  next: ActivityResult | null,
+  recentSendCount: number,
+): boolean {
+  return recentSendCount >= ARTWORK_DEFER_MIN_SENDS && isArtworkOnlyChange(previous, next);
+}
+
 /** A friendly activity for the "Test Discord status" button. */
-export function buildTestActivity(statusDisplay: StatusDisplay = 'details'): ActivityResult {
+export function buildTestActivity(statusDisplay: StatusDisplay = DEFAULT_STATUS_DISPLAY): ActivityResult {
   const payload: ActivityPayload = {
     type: 2,
     details: 'Lilt test — Discord RPC works',

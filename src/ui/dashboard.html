@@ -133,31 +133,75 @@
 
           <fieldset class="style-picker">
             <legend>Discord status text</legend>
-            <p class="hint style-hint">What appears after “Listening to…” in your member list.</p>
+            <p class="hint style-hint">What leads your status. Discord applies it in <b>server and DM member lists</b>; your profile and the full activity card always show both lines.</p>
             <div class="style-options">
               <label class="style-option">
-                <input type="radio" name="pref-status-display" value="details">
+                <input type="radio" name="pref-status-display" value="song">
                 <span class="style-card">
                   <span class="style-name">Song</span>
-                  <span class="style-example">Blinding Lights — The Weeknd</span>
+                  <span class="style-example" id="status-example-song">Blinding Lights — The Weeknd</span>
                 </span>
               </label>
               <label class="style-option">
-                <input type="radio" name="pref-status-display" value="state">
+                <input type="radio" name="pref-status-display" value="lyric">
                 <span class="style-card">
                   <span class="style-name">Lyric</span>
-                  <span class="style-example">I've been on my own for long enough</span>
+                  <span class="style-example" id="status-example-lyric">I've been on my own</span>
                 </span>
               </label>
               <label class="style-option">
-                <input type="radio" name="pref-status-display" value="name">
+                <input type="radio" name="pref-status-display" value="app">
                 <span class="style-card">
                   <span class="style-name">App name</span>
-                  <span class="style-example">Lilt</span>
+                  <span class="style-example" id="status-example-app">Lilt</span>
                 </span>
               </label>
             </div>
           </fieldset>
+
+          <div class="discord-preview" id="discord-preview" data-display="lyric" data-example="true">
+            <div class="preview-head">
+              <span class="preview-title">Your Discord status</span>
+              <span class="preview-tag" id="preview-tag">Example song</span>
+            </div>
+
+            <div class="member-preview" title="Member list preview">
+              <span class="member-avatar" id="member-avatar" aria-hidden="true">
+                <img id="member-avatar-img" alt="" hidden>
+                <span class="member-avatar-fallback"></span>
+              </span>
+              <span class="member-copy">
+                <span class="member-name">You</span>
+                <span class="member-line"><span class="member-listening">Listening to </span><span class="member-status" id="member-status">I've been on my own</span></span>
+              </span>
+            </div>
+
+            <div class="mini-card" aria-label="Discord activity card preview">
+              <div class="mini-art" id="mini-art" data-has-art="false">
+                <img id="mini-art-img" alt="" hidden>
+                <span class="mini-art-fallback" aria-hidden="true">
+                  <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 34V12l18-4v22"></path>
+                    <circle cx="14" cy="34" r="5"></circle>
+                    <circle cx="32" cy="30" r="5"></circle>
+                  </svg>
+                </span>
+              </div>
+              <div class="mini-body">
+                <span class="mini-eyebrow">
+                  <span class="mini-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+                  Listening to Lilt
+                </span>
+                <span class="mini-details" id="mini-details">I've been on my own</span>
+                <span class="mini-state" id="mini-state">for long enough</span>
+                <div class="mini-progress" id="mini-progress" aria-hidden="true"><span></span></div>
+                <div class="mini-button" id="mini-button">Listen on Spotify</div>
+              </div>
+            </div>
+
+            <p class="preview-note" id="preview-note">Lyric leads: a short lyric sits above the song, and a longer lyric uses both lines with the song on the cover hover. Member lists show the lyric's first line.</p>
+            <p class="hint preview-limit">Discord only changes the line after “Listening to…” in <b>server and DM member lists</b>. Your profile popout and the full activity card always show both lines like the preview above.</p>
+          </div>
 
           <label class="toggle">
             <input type="checkbox" id="pref-paused">
@@ -172,7 +216,7 @@
           <label class="toggle">
             <input type="checkbox" id="pref-links">
             <span class="switch" aria-hidden="true"></span>
-            <span class="toggle-copy"><b>Clickable song and artwork</b><small>Both link to the track on Spotify.</small></span>
+            <span class="toggle-copy"><b>Clickable song and lyrics</b><small>Text and cover art link to the track on Spotify.</small></span>
           </label>
 
           <div class="field two-col">
@@ -196,7 +240,7 @@
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">1.3.0</span></span>
+      <span>Lilt <span id="version">1.4.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

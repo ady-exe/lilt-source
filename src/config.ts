@@ -7,10 +7,14 @@ export const LOADING_LYRICS_TEXT = 'Finding lyrics…';
 export const LYRIC_DELAY_MIN = -5000;
 export const LYRIC_DELAY_MAX = 5000;
 
-/** What Discord shows after "Listening to…" in the member list. */
-export const STATUS_DISPLAY_VALUES = ['name', 'state', 'details'] as const;
+/**
+ * What leads the Discord status: the song, the lyric, or the app name. The
+ * chosen content sits on the card's top line and, where Discord honours it,
+ * after "Listening to…" in server and DM member lists.
+ */
+export const STATUS_DISPLAY_VALUES = ['song', 'lyric', 'app'] as const;
 export type StatusDisplay = (typeof STATUS_DISPLAY_VALUES)[number];
-export const DEFAULT_STATUS_DISPLAY: StatusDisplay = 'details';
+export const DEFAULT_STATUS_DISPLAY: StatusDisplay = 'lyric';
 
 export interface AppConfig {
   /** Discord application (client) ID. Empty turns Discord presence off. */
@@ -25,7 +29,7 @@ export interface AppConfig {
   instrumentalText: string;
   /** Positive values show lyrics later; negative values show them earlier. */
   lyricDelayMs: number;
-  /** Which activity field Discord puts next to the app name (status_display_type). */
+  /** Which content leads the activity card and the member-list status. */
   statusDisplay: StatusDisplay;
 }
 
@@ -41,6 +45,24 @@ export const DEFAULT_CONFIG: AppConfig = {
 
 function isStatusDisplay(value: unknown): value is StatusDisplay {
   return typeof value === 'string' && (STATUS_DISPLAY_VALUES as readonly string[]).includes(value);
+}
+
+/**
+ * Map the v1.3 choices (which named a Discord payload field) onto the v1.4
+ * content choices. Configs without a valid value use the current default.
+ */
+function migrateStatusDisplay(value: unknown): StatusDisplay {
+  if (isStatusDisplay(value)) return value;
+  switch (value) {
+    case 'details':
+      return 'song';
+    case 'state':
+      return 'lyric';
+    case 'name':
+      return 'app';
+    default:
+      return DEFAULT_STATUS_DISPLAY;
+  }
 }
 
 const DISCORD_ID_PATTERN = /^\d{17,20}$/;
@@ -72,7 +94,7 @@ export function normalizeConfig(raw: unknown): AppConfig {
       ? Array.from(instrumental).slice(0, 128).join('')
       : DEFAULT_INSTRUMENTAL_TEXT,
     lyricDelayMs: clamp(delay, LYRIC_DELAY_MIN, LYRIC_DELAY_MAX),
-    statusDisplay: isStatusDisplay(raw.statusDisplay) ? raw.statusDisplay : DEFAULT_STATUS_DISPLAY,
+    statusDisplay: migrateStatusDisplay(raw.statusDisplay),
   };
 }
 
@@ -122,7 +144,7 @@ export function validateConfigPatch(input: unknown): Partial<AppConfig> {
 
   if ('statusDisplay' in input) {
     if (!isStatusDisplay(input.statusDisplay)) {
-      throw new UserError('Status display must be name, state or details.');
+      throw new UserError('Status display must be song, lyric or app.');
     }
     patch.statusDisplay = input.statusDisplay;
   }

@@ -62,14 +62,14 @@ The dashboard has two sides:
 
 - **Now playing** (left) — album art, song, artist, the current lyric line and a progress bar you can drag to seek.
 - **Connections** (top right) — where your Discord Application ID goes, plus **Test Discord status** and **Reconnect Discord**.
-- **Preferences** (bottom right) — optional tweaks for how your status looks and behaves.
+- **Preferences** (bottom right) — choose what leads your Discord status (**Song**, **Lyric** or **App name**), see a live preview of your member-list line and activity card, and tweak how your status looks and behaves.
 
 > If Lilt is already running, launching `Lilt.exe` again just opens the existing dashboard. If another program uses port 43820, see [Everyday use](#everyday-use).
 
 ## Step 2: Create your Discord application
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and sign in.
-2. Click **New Application**, give it a name and confirm. The name you choose appears in *"Listening to …"* — so name it **Lilt** (or "Lyrics", "Spotify Lyrics", anything you like).
+2. Click **New Application**, give it a name and confirm. The name you choose appears in *"Listening to …"* — so name it **Lilt** (or "Lyrics", "Spotify Lyrics", anything you like). If you pick **App name** as your Discord status text, this name is what member lists show.
 3. On the **General Information** page, find **Application ID** and click **Copy**. It's a 17–20 digit number such as `123456789012345678`.
 4. Back in the Lilt dashboard, under **Connections → Discord Application ID**, paste the number and press **Save changes**. You should see a *"Connections saved."* message.
 
@@ -106,15 +106,17 @@ If the test appears, Lilt and Discord are talking. If not, see [Troubleshooting]
 1. Open the **Spotify desktop app** on this same PC. A **free** Spotify account is fine.
 2. Press play on a song **in the desktop app on this PC**. Playback on another device, a speaker or the web player won't appear.
 3. Within a couple of seconds the **Now playing** card fills in: album art (when available), title, artist and the moving progress bar. The lyric line appears as soon as lyrics have loaded.
-4. Check Discord — you should see **Listening to Lilt** with the song, the current lyric, a progress bar and a **Listen on Spotify** button.
+4. Check Discord — you should see **Listening to Lilt** with the lyric-first activity card, cover art, a progress bar and a **Listen on Spotify** button. In server and DM member lists, the text after *"Listening to…"* follows your **Discord status text** choice (by default, the current lyric).
 
 You can also **drag the progress bar** on the Now playing card (or focus it and use the left/right arrow keys) to jump to another point in the song. Release to seek; Lilt asks Spotify to move there and updates the lyric straight away.
 
 A few things that are completely normal:
 
 - **The first seconds show `♪ ♪`.** That's the instrumental text used during intros and breaks.
-- **Long lyric lines use both card lines.** Discord clips each line after about 34 characters. When a lyric fits on one line, the card keeps `Song — Artist` on top and the lyric below. A longer lyric is split at a word break across both lines so the whole line stays readable, and `Song — Artist` moves to the album cover's hover text. Anything longer than both lines ends with `…`.
+- **The card leads with your lyric by default.** With the default **Lyric** status text, a short lyric (up to about 34 characters) sits on top with `Song — Artist` below; a longer lyric is split at a word break across both card lines, capped at about 68 characters, and `Song — Artist` moves to the cover's hover text. Choose **Song** in Preferences to keep `Song — Artist` on top with the lyric clipped to one line below; **App name** keeps the same lyric-first card and only changes what member lists show.
+- **Discord status text affects member lists only.** Your profile popout and the full activity card always show both text lines. Discord applies your **Discord status text** choice after *"Listening to…"* in **server and DM member lists** — the preview in Preferences shows what it will say.
 - **Fast lyrics can show a short group of lines.** Discord accepts only five status updates every 20 seconds, so during a fast passage Lilt combines the next couple of lines into one status (for example `Line one, Line two`), capped to fit the card's two lines. Slow parts stay one line at a time.
+- **Cover art can arrive with a later update.** If a cover lookup finishes while Discord's update window is busy, Lilt waits and lets the artwork travel with the next lyric or settings update instead of spending a slot on its own — lyrics never wait for it.
 - **A new song briefly keeps the previous status** for up to 1.5 seconds while its lyrics load, so you don't see a placeholder flash.
 - **Paused?** The current line stays up without a progress bar (you can turn this off in Preferences).
 - **Ads clear the status.** Free accounts play ads; Lilt hides the activity during an ad and brings it back when the music resumes.
@@ -127,12 +129,14 @@ A few things that are completely normal:
 
 The **Preferences** card controls how your status looks and behaves. Change what you like and press **Save preferences** — it applies immediately, even while a song is playing.
 
+As you pick a **Discord status text** option, the preview beneath it shows how your member-list line and activity card will look — using the current song when Spotify is playing, or an example song otherwise. Discord only changes the line after *"Listening to…"* in **server and DM member lists**; your profile and the full activity card always show both lines.
+
 | Setting | What it does |
 | --- | --- |
-| **Discord status text** | Which line Discord shows after *"Listening to…"* in member lists: **Song** keeps `Song — Artist` (the default), **Lyric** shows the current lyric line, and **App name** shows just `Lilt`. |
+| **Discord status text** | What leads your Discord card and what shows after *"Listening to…"* in **server and DM member lists**. **Lyric** (default) leads with the current lyric and puts `Song — Artist` below (or on the cover hover for long lyrics). **Song** keeps `Song — Artist` on top with the lyric clipped to one line below. **App name** keeps the same lyric-first card but shows your app's name (for example *Lilt*) in member lists. |
 | **Show while paused** | Keeps the current line on Discord while paused, without a progress bar. Turn it off to clear the status when you pause. |
 | **"Listen on Spotify" button** | Adds the button under the activity on Discord. It opens a Spotify search for the song. |
-| **Clickable song and artwork** | Makes the song title and cover art open a Spotify search for the song on Discord. |
+| **Clickable song and lyrics** | Makes both card text lines and the cover art open a Spotify search for the song on Discord. |
 | **Instrumental text** | What to show when there's no lyric line: intros, breaks and instrumentals. Default is `♪ ♪`; any short text or emoji works (the card shows up to about 68 characters across its two lines, then `…`). |
 | **Lyric delay (ms)** | Nudges lyrics in time. A **positive** number shows them **later**, a **negative** number **earlier** (−5000 to +5000 ms). If a line appears half a second too soon, enter `500`. |
 
@@ -205,7 +209,7 @@ Lyrics come from LRCLIB, a community database. If a song has no synced lyrics, L
 
 **Why is a lyric split across two lines, with the song and artist on the cover hover?**
 
-Discord shows two text lines in an activity card and clips each one after about 34 characters. A short lyric keeps the song and artist on top with the lyric below. A longer lyric uses both lines (split at a word break) so the whole line stays readable, and `Song — Artist` moves to the album cover's hover text. Anything longer than both lines is shortened with `…`.
+Discord shows two text lines in an activity card and clips each one after about 34 characters. With the default **Lyric** status text, a short lyric sits on top with `Song — Artist` below; a longer lyric uses both lines (split at a word break) so the whole line stays readable, and `Song — Artist` moves to the album cover's hover text. Anything longer than both lines is shortened with `…`. If you choose **Song**, the card keeps `Song — Artist` on top and clips the lyric to one line below instead.
 
 **What happens with ads and local files?**
 
@@ -213,7 +217,7 @@ Ads clear your activity and the music brings it back. Local files appear like an
 
 **How do I upgrade from an older version?**
 
-Replace `Lilt.exe`. Your Discord Application ID and preferences are kept. Version 1.3.0 adds dashboard seeking and the **Discord status text** choice (Song, Lyric or App name) and refreshes the dashboard styling; it keeps the free-Spotify, no-login setup from 1.1.0, automatic fast-lyric grouping from 1.2.0, two-line lyrics from 1.2.1 and improved cover-art lookup from 1.2.2. Coming from 1.0.0, Lilt ignores the old Spotify Client ID and automatically deletes the old Spotify sign-in file (`secrets.json`).
+Replace `Lilt.exe`. Your Discord Application ID and preferences are kept. Version 1.4.0 adds a live Discord status preview, makes **Lyric** the default status text with Song, Lyric and App name choosing the featured content, adds clickable links on both card lines, and stops artwork-only updates from delaying lyrics; existing Song/Lyric/App choices carry over, and older `details`/`state`/`name` configs are migrated automatically. It keeps the free-Spotify, no-login setup from 1.1.0, automatic fast-lyric grouping from 1.2.0, two-line lyrics from 1.2.1, improved cover-art lookup from 1.2.2 and dashboard seeking from 1.3.0. Coming from 1.0.0, Lilt ignores the old Spotify Client ID and automatically deletes the old Spotify sign-in file (`secrets.json`).
 
 **How do I uninstall everything?**
 

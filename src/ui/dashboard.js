@@ -49,6 +49,24 @@
     prefInstrumental: byId('pref-instrumental'),
     prefDelay: byId('pref-delay'),
     statusDisplayInputs: document.querySelectorAll('input[name="pref-status-display"]'),
+    statusExamples: {
+      song: byId('status-example-song'),
+      lyric: byId('status-example-lyric'),
+      app: byId('status-example-app'),
+    },
+    // Discord preview
+    preview: byId('discord-preview'),
+    previewTag: byId('preview-tag'),
+    previewNote: byId('preview-note'),
+    memberAvatar: byId('member-avatar'),
+    memberAvatarImg: byId('member-avatar-img'),
+    memberStatus: byId('member-status'),
+    miniArt: byId('mini-art'),
+    miniArtImg: byId('mini-art-img'),
+    miniDetails: byId('mini-details'),
+    miniState: byId('mini-state'),
+    miniProgress: byId('mini-progress'),
+    miniButton: byId('mini-button'),
   };
 
   var state = null;
@@ -307,7 +325,7 @@
     for (var i = 0; i < el.statusDisplayInputs.length; i++) {
       if (el.statusDisplayInputs[i].checked) return el.statusDisplayInputs[i].value;
     }
-    return 'details';
+    return 'lyric';
   }
 
   function renderPreferences() {
@@ -318,10 +336,100 @@
     el.prefLinks.checked = Boolean(config.links);
     if (document.activeElement !== el.prefInstrumental) el.prefInstrumental.value = config.instrumentalText;
     if (document.activeElement !== el.prefDelay) el.prefDelay.value = String(config.lyricDelayMs);
-    var wantedDisplay = config.statusDisplay || 'details';
+    var wantedDisplay = config.statusDisplay || 'lyric';
     for (var i = 0; i < el.statusDisplayInputs.length; i++) {
       el.statusDisplayInputs[i].checked = el.statusDisplayInputs[i].value === wantedDisplay;
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering: Discord status preview
+  // ---------------------------------------------------------------------------
+
+  var STATUS_NOTE = {
+    song: 'Song leads: the song stays on top and the lyric is clipped to one line below. Member lists show “Listening to Song — Artist”.',
+    lyric:
+      'Lyric leads: a short lyric sits above the song, and a longer lyric uses both lines with the song on the cover hover. Member lists show the lyric’s first line.',
+    app: 'Member lists show your Discord app’s name. The card stays lyric-first, the same as Lyric.',
+  };
+
+  var previewArtUrl = '';
+  var previewArtToken = 0;
+
+  function clearPreviewArt() {
+    if (previewArtUrl === '' && el.miniArt.dataset.hasArt !== 'true' && el.memberAvatar.dataset.hasArt !== 'true') return;
+    previewArtUrl = '';
+    previewArtToken++;
+    el.miniArt.dataset.hasArt = 'false';
+    el.memberAvatar.dataset.hasArt = 'false';
+    el.miniArtImg.hidden = true;
+    el.memberAvatarImg.hidden = true;
+    el.miniArtImg.removeAttribute('src');
+    el.memberAvatarImg.removeAttribute('src');
+  }
+
+  function showPreviewArt(url) {
+    if (!url || url.indexOf('https://') !== 0) {
+      clearPreviewArt();
+      return;
+    }
+    if (previewArtUrl === url) return;
+    previewArtUrl = url;
+    var token = ++previewArtToken;
+    var loader = new Image();
+    loader.onload = function () {
+      if (token !== previewArtToken) return;
+      el.miniArtImg.src = url;
+      el.miniArtImg.hidden = false;
+      el.miniArt.dataset.hasArt = 'true';
+      el.memberAvatarImg.src = url;
+      el.memberAvatarImg.hidden = false;
+      el.memberAvatar.dataset.hasArt = 'true';
+    };
+    loader.onerror = function () {
+      if (token !== previewArtToken) return;
+      if (previewArtUrl === url) previewArtUrl = '';
+      el.miniArt.dataset.hasArt = 'false';
+      el.memberAvatar.dataset.hasArt = 'false';
+      el.miniArtImg.hidden = true;
+      el.memberAvatarImg.hidden = true;
+      el.miniArtImg.removeAttribute('src');
+      el.memberAvatarImg.removeAttribute('src');
+    };
+    loader.src = url;
+  }
+
+  function renderDiscordPreview() {
+    if (!el.preview || !state.discordPreviews) return;
+    var previews = state.discordPreviews;
+    var display = selectedStatusDisplay();
+    el.preview.dataset.display = display;
+
+    for (var mode in previews) {
+      if (!Object.prototype.hasOwnProperty.call(previews, mode)) continue;
+      var modePreview = previews[mode];
+      var exampleNode = el.statusExamples[mode];
+      if (exampleNode && modePreview) setText(exampleNode, 'example-' + mode, modePreview.statusLine);
+    }
+
+    var preview = previews[display];
+    if (!preview) return;
+
+    var example = Boolean(preview.example);
+    el.preview.dataset.example = example ? 'true' : 'false';
+    setText(el.previewTag, 'previewTag', example ? 'Example song' : 'Current song');
+    el.previewTag.title = example
+      ? 'Play a song in Spotify to preview your own status here.'
+      : 'Previewing what is playing in Spotify right now.';
+
+    setText(el.memberStatus, 'memberStatus', preview.statusLine);
+    setText(el.miniDetails, 'miniDetails', preview.details);
+    setText(el.miniState, 'miniState', preview.state);
+    setText(el.previewNote, 'previewNote', STATUS_NOTE[display] || '');
+
+    el.miniProgress.hidden = !preview.progress;
+    el.miniButton.hidden = !preview.button;
+    showPreviewArt(preview.artworkUrl);
   }
 
   // ---------------------------------------------------------------------------
@@ -518,6 +626,7 @@
     renderPills();
     renderConnections();
     renderPreferences();
+    renderDiscordPreview();
     renderSpotifyNote();
     renderNow();
     renderPresenceNote();
@@ -781,8 +890,9 @@
       clearInvalid(event.target);
     }
   });
-  el.preferencesForm.addEventListener('change', function () {
+  el.preferencesForm.addEventListener('change', function (event) {
     preferencesDirty = true;
+    if (state && event.target && event.target.name === 'pref-status-display') renderDiscordPreview();
   });
 
   document.addEventListener('visibilitychange', function () {

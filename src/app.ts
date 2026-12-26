@@ -1,11 +1,24 @@
 import { ArtworkService } from './artwork.ts';
-import { validateConfigPatch, type AppConfig } from './config.ts';
+import {
+  STATUS_DISPLAY_VALUES,
+  validateConfigPatch,
+  type AppConfig,
+  type StatusDisplay,
+} from './config.ts';
 import { UserError } from './errors.ts';
 import { LocalPlayer, type PlaybackSource } from './local/player.ts';
 import type { Log } from './log.ts';
 import { LyricsService, lrclibFetcher } from './lyrics/service.ts';
 import { clampPosition, lyricDisplayFor, positionAt } from './nowPlaying.ts';
-import { buildActivity, buildTestActivity, type ActivityResult } from './presence/activity.ts';
+import {
+  buildActivity,
+  buildTestActivity,
+  previewActivity,
+  shouldDeferArtworkChange,
+  type ActivityInput,
+  type ActivityResult,
+  type DiscordPreview,
+} from './presence/activity.ts';
 import { DiscordIpc } from './presence/discord.ts';
 import { LyricGrouper } from './presence/planner.ts';
 import { PresencePublisher, type PublisherStatus } from './presence/publisher.ts';
@@ -30,6 +43,21 @@ const LYRIC_RETRY_MS = 20_000;
 const ARTWORK_RETRY_MS = 3000;
 const MAX_ARTWORK_RETRIES = 2;
 const TEST_PRESENCE_MS = 8000;
+
+/** Sample song shown in the dashboard's Discord preview while nothing plays. */
+const PREVIEW_TRACK: Track = {
+  id: 'preview',
+  kind: 'track',
+  title: 'Blinding Lights',
+  artist: 'The Weeknd',
+  album: 'After Hours',
+  artworkUrl:
+    'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/600x600bb.jpg',
+  url: `https://open.spotify.com/search/${encodeURIComponent('The Weeknd Blinding Lights')}`,
+  durationMs: 200_040,
+  isLocal: false,
+};
+const PREVIEW_LINE = "I've been on my own for long enough";
 
 export function resolveDashboardPort(): number {
   const raw = process.env.LILT_PORT;
@@ -68,7 +96,7 @@ export interface DashboardState {
     error: string | null;
     rpcError: string | null;
   };
-  presence: PublisherStatus & { testActive: boolean };
+  presence: PublisherStatus & { testActive: boolean; artworkDeferred: boolean };
   absence: 'nothing' | 'ad' | null;
   nowPlaying: {
     track: Track;
@@ -77,6 +105,8 @@ export interface DashboardState {
     durationMs: number;
     lyrics: ReturnType<typeof lyricDisplayFor>;
   } | null;
+  /** How the status looks for each of the three display choices. */
+  discordPreviews: Record<StatusDisplay, DiscordPreview>;
 }
 
 /**
@@ -115,6 +145,10 @@ export class LiltApp {
   private artworkRetryTimer: NodeJS.Timeout | null = null;
   private artworkLookupFailed = false;
   private testUntilEpoch = 0;
+
+  /** The newest activity handed to the publisher, for detecting cosmetic edits. */
+  private lastPresence: ActivityResult | null = null;
+  private artworkDeferred = false;
 
   private started = false;
   private tickTimer: NodeJS.Timeout | null = null;
@@ -506,7 +540,22 @@ export class LiltApp {
   private tick(): void {
     if (!this.started) return;
     const desired = this.computeDesired();
-    if (desired.kind === 'set') this.publisher.setDesired(desired.value);
+    if (desired.kind !== 'set') return;
+
+    const next = desired.value;
+    const recentSends = this.publisher.getRecentSends().length;
+    if (shouldDeferArtworkChange(this.lastPresence, next, recentSends)) {
+      // Keep the previous activity on Discord for now. Artwork is cosmetic,
+      // and spending a slot on it while the window is busy would make the
+      // planner's lyric blocks wait. It will ride along with the next lyric,
+      // settings or other essential update, or go out once the window clears.
+      this.artworkDeferred = true;
+      return;
+    }
+
+    this.artworkDeferred = false;
+    this.publisher.setDesired(next);
+    this.lastPresence = next;
   }
 
   private computeDesired(): DesiredUpdate {
@@ -537,22 +586,7 @@ export class LiltApp {
     const positionMs = positionAt(snapshot, nowMono);
     const lyricPositionMs = clampPosition(positionMs - this.config.lyricDelayMs, track.durationMs);
     const display = lyricDisplayFor(lyrics, track, lyricPositionMs, this.config.instrumentalText);
-    let line = display.status === 'loading' ? this.config.instrumentalText : display.line;
-
-    // For synced lyrics the state may carry a whole block of upcoming lines,
-    // planned ahead so Discord's five-updates-per-20-seconds budget is never
-    // run dry in the middle of a fast passage.
-    if (lyrics?.status === 'synced' && display.status === 'synced') {
-      line = this.grouper.textFor(
-        lyrics.lines,
-        lyricPositionMs,
-        track.durationMs,
-        this.config.instrumentalText,
-        nowEpoch,
-        this.publisher.getRecentSends(),
-        snapshot.isPlaying,
-      );
-    }
+    const line = this.currentLine(lyrics, display, track, lyricPositionMs, nowEpoch, snapshot.isPlaying);
 
     const activity = buildActivity({
       track,
@@ -568,12 +602,42 @@ export class LiltApp {
     return { kind: 'set', value: activity };
   }
 
+  /**
+   * The lyric or status line to put in the activity. Synced lyrics may carry
+   * a whole block of upcoming lines, planned ahead so Discord's
+   * five-updates-per-20-seconds budget is never run dry in a fast passage.
+   */
+  private currentLine(
+    lyrics: CurrentLyrics | null,
+    display: ReturnType<typeof lyricDisplayFor>,
+    track: Track,
+    lyricPositionMs: number,
+    nowEpoch: number,
+    isPlaying: boolean,
+  ): string {
+    let line = display.status === 'loading' ? this.config.instrumentalText : display.line;
+    if (lyrics?.status === 'synced' && display.status === 'synced') {
+      line = this.grouper.textFor(
+        lyrics.lines,
+        lyricPositionMs,
+        track.durationMs,
+        this.config.instrumentalText,
+        nowEpoch,
+        this.publisher.getRecentSends(),
+        isPlaying,
+      );
+    }
+    return line;
+  }
+
   private getState(): DashboardState {
     const nowMono = this.nowMono();
     const nowEpoch = this.nowEpoch();
     const config: AppConfig = { ...this.config };
 
     let nowPlaying: DashboardState['nowPlaying'] = null;
+    let previewInput: ActivityInput | null = null;
+    let previewExample = true;
     const snapshot = this.playback;
     if (snapshot) {
       const key = trackKey(snapshot.track);
@@ -581,13 +645,47 @@ export class LiltApp {
       const positionMs = positionAt(snapshot, nowMono);
       const lyrics = this.currentLyrics?.key === key ? this.currentLyrics : null;
       const lyricPositionMs = clampPosition(positionMs - config.lyricDelayMs, track.durationMs);
+      const display = lyricDisplayFor(lyrics, track, lyricPositionMs, config.instrumentalText);
       nowPlaying = {
         track,
         isPlaying: snapshot.isPlaying,
         positionMs,
         durationMs: track.durationMs,
-        lyrics: lyricDisplayFor(lyrics, track, lyricPositionMs, config.instrumentalText),
+        lyrics: display,
       };
+      const line = this.currentLine(lyrics, display, track, lyricPositionMs, nowEpoch, snapshot.isPlaying);
+      previewInput = {
+        track,
+        isPlaying: snapshot.isPlaying,
+        positionMs,
+        nowEpochMs: nowEpoch,
+        line,
+        listenButton: config.listenButton,
+        links: config.links,
+        instrumentalText: config.instrumentalText,
+      };
+      previewExample = false;
+    }
+
+    if (!previewInput) {
+      previewInput = {
+        track: PREVIEW_TRACK,
+        isPlaying: true,
+        positionMs: 51_400,
+        nowEpochMs: nowEpoch,
+        line: PREVIEW_LINE,
+        listenButton: config.listenButton,
+        links: config.links,
+        instrumentalText: config.instrumentalText,
+      };
+    }
+
+    const discordPreviews = {} as Record<StatusDisplay, DiscordPreview>;
+    for (const statusDisplay of STATUS_DISPLAY_VALUES) {
+      const previewActivityResult = buildActivity({ ...previewInput, statusDisplay });
+      discordPreviews[statusDisplay] = previewActivity(previewActivityResult, statusDisplay, {
+        example: previewExample,
+      });
     }
 
     return {
@@ -607,9 +705,11 @@ export class LiltApp {
       presence: {
         ...this.publisher.getStatus(),
         testActive: nowEpoch < this.testUntilEpoch,
+        artworkDeferred: this.artworkDeferred,
       },
       absence: this.absence,
       nowPlaying,
+      discordPreviews,
     };
   }
 }

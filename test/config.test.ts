@@ -24,7 +24,7 @@ test('DEFAULT_CONFIG has sensible defaults', () => {
     links: true,
     instrumentalText: '♪ ♪',
     lyricDelayMs: 0,
-    statusDisplay: 'details',
+    statusDisplay: 'lyric',
   });
 });
 
@@ -49,15 +49,19 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     links: true,
     instrumentalText: DEFAULT_INSTRUMENTAL_TEXT,
     lyricDelayMs: 0,
-    statusDisplay: 'details',
+    statusDisplay: 'lyric',
   });
 
-  // Older config files without the preference get the classic song display.
-  assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).statusDisplay, 'details');
-  assert.equal(normalizeConfig({ statusDisplay: 'name' }).statusDisplay, 'name');
-  assert.equal(normalizeConfig({ statusDisplay: 'state' }).statusDisplay, 'state');
-  assert.equal(normalizeConfig({ statusDisplay: 'details' }).statusDisplay, 'details');
-  assert.equal(normalizeConfig({ statusDisplay: 1 }).statusDisplay, 'details');
+  // Config files without the preference get the current default.
+  assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).statusDisplay, 'lyric');
+  // The v1.3 field names carry over to the v1.4 content choices.
+  assert.equal(normalizeConfig({ statusDisplay: 'details' }).statusDisplay, 'song');
+  assert.equal(normalizeConfig({ statusDisplay: 'state' }).statusDisplay, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 'name' }).statusDisplay, 'app');
+  assert.equal(normalizeConfig({ statusDisplay: 'song' }).statusDisplay, 'song');
+  assert.equal(normalizeConfig({ statusDisplay: 'lyric' }).statusDisplay, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 'app' }).statusDisplay, 'app');
+  assert.equal(normalizeConfig({ statusDisplay: 1 }).statusDisplay, 'lyric');
 });
 
 test('normalizeConfig ignores the old Spotify Client ID from Lilt 1.0 settings', () => {
@@ -95,7 +99,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     links: false,
     instrumentalText: '  ~ ~  ',
     lyricDelayMs: 250,
-    statusDisplay: 'state',
+    statusDisplay: 'app',
   });
   assert.deepEqual(patch, {
     discordClientId: DISCORD_ID,
@@ -104,7 +108,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     links: false,
     instrumentalText: '~ ~',
     lyricDelayMs: 250,
-    statusDisplay: 'state',
+    statusDisplay: 'app',
   });
 });
 
@@ -136,11 +140,11 @@ test('validateConfigPatch produces friendly errors for bad input', () => {
   assert.deepEqual(validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MIN }), { lyricDelayMs: LYRIC_DELAY_MIN });
   assert.deepEqual(validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MAX }), { lyricDelayMs: LYRIC_DELAY_MAX });
 
-  for (const display of ['name', 'state', 'details'] as const) {
+  for (const display of ['song', 'lyric', 'app'] as const) {
     assert.deepEqual(validateConfigPatch({ statusDisplay: display }), { statusDisplay: display });
   }
-  for (const bad of ['banner', 'Details', '', 2, null, undefined]) {
-    assert.throws(() => validateConfigPatch({ statusDisplay: bad }), /name, state or details/);
+  for (const bad of ['banner', 'Song', 'name', 'state', 'details', '', 0, 2, null, undefined]) {
+    assert.throws(() => validateConfigPatch({ statusDisplay: bad }), /song, lyric or app/);
   }
 });
 
