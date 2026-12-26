@@ -3,8 +3,20 @@ import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { LocalPlayer, SmtcProcess, type PlaybackSource, type PlaybackSourceHandlers } from '../src/local/player.ts';
-import { parseSmtcLine, updateFromSample, type SmtcSample } from '../src/local/smtc.ts';
+import {
+  LocalPlayer,
+  SmtcProcess,
+  smtcSeekCommand,
+  type PlaybackSource,
+  type PlaybackSourceHandlers,
+} from '../src/local/player.ts';
+import {
+  parseSmtcLine,
+  parseSmtcSeekLine,
+  smtcSeekScript,
+  updateFromSample,
+  type SmtcSample,
+} from '../src/local/smtc.ts';
 import { positionAt } from '../src/nowPlaying.ts';
 import { trackKey } from '../src/track.ts';
 import type { PlaybackSnapshot, PlayerUpdate, SpotifyStatus, Track } from '../src/types.ts';
@@ -179,6 +191,8 @@ class FakeSource implements PlaybackSource {
   handlers: PlaybackSourceHandlers | null = null;
   starts = 0;
   stops = 0;
+  seekCalls: number[] = [];
+  seekError: Error | null = null;
 
   start(handlers: PlaybackSourceHandlers): void {
     this.starts++;
@@ -190,6 +204,11 @@ class FakeSource implements PlaybackSource {
     this.handlers = null;
   }
 
+  async seek(positionMs: number): Promise<void> {
+    this.seekCalls.push(positionMs);
+    if (this.seekError) throw this.seekError;
+  }
+
   emitSample(value: SmtcSample, receivedAtMono = 1000): void {
     this.handlers?.onSample(value, receivedAtMono);
   }
@@ -199,7 +218,7 @@ class FakeSource implements PlaybackSource {
   }
 }
 
-test('LocalPlayer stamps samples, tracks detection and clears on errors', () => {
+test('LocalPlayer stamps samples, tracks detection and clears on errors', async () => {
   const source = new FakeSource();
   const updates: PlayerUpdate[] = [];
   const statuses: SpotifyStatus[] = [];
@@ -246,6 +265,13 @@ test('LocalPlayer stamps samples, tracks detection and clears on errors', () => 
   source.emitError(null);
   assert.deepEqual(statuses.at(-1), { detected: false, error: null });
   assert.equal(updates.length, updatesBeforeHealthy, 'a healthy source alone does not fake a sample');
+
+  await player.seek(12_500);
+  assert.deepEqual(source.seekCalls, [12_500]);
+  source.seekError = new Error('Spotify could not move to that point in the song.');
+  await assert.rejects(player.seek(20_000), /could not move to that point/);
+  assert.deepEqual(source.seekCalls, [12_500, 20_000]);
+  source.seekError = null;
 
   player.stop();
   player.stop();
@@ -361,4 +387,115 @@ test('SmtcProcess reports a helper that cannot start and tries again', async () 
   smtcProcess.stop();
   await sleep(30);
   assert.equal(children.length, 1, 'no further attempt after stop');
+});
+
+test('parseSmtcSeekLine and the one-shot seek script handle results and errors', () => {
+  assert.deepEqual(parseSmtcSeekLine('{"ok":true,"sought":true}'), { ok: true });
+  assert.deepEqual(parseSmtcSeekLine('{"ok":true,"sought":false}'), {
+    ok: false,
+    error: 'Spotify could not move to that point in the song.',
+  });
+  assert.deepEqual(parseSmtcSeekLine('{"ok":false,"error":"Spotify is not open."}'), {
+    ok: false,
+    error: 'Spotify is not open.',
+  });
+  assert.deepEqual(parseSmtcSeekLine('{"ok":false,"error":"  "}'), {
+    ok: false,
+    error: 'Could not seek in Spotify.',
+  });
+  for (const bad of ['not json', '[]', 'null', '42', '{"ok":true}', '{"sought":true}']) {
+    assert.equal(parseSmtcSeekLine(bad), null);
+  }
+
+  const script = smtcSeekScript(45_600.4);
+  assert.match(script, /\$requestMs = 45600\b/);
+  assert.doesNotMatch(script, /__SEEK_MS__/);
+  assert.match(script, /IsPlaybackPositionEnabled/);
+  assert.match(script, /TryChangePlaybackPositionAsync/);
+  assert.match(script, /\$timeline\.StartTime\.Ticks/);
+  assert.match(script, /10000/);
+  assert.match(smtcSeekScript(-50), /\$requestMs = 0\b/);
+  assert.match(smtcSeekScript(Number.NaN), /\$requestMs = 0\b/);
+
+  const { command, args } = smtcSeekCommand(45_000);
+  assert.equal(command, 'powershell.exe');
+  assert.ok(args.includes('-EncodedCommand'));
+  assert.equal(Buffer.from(args.at(-1) ?? '', 'base64').toString('utf16le'), smtcSeekScript(45_000));
+});
+
+test('SmtcProcess.seek runs a one-shot helper and understands its result', async () => {
+  const children: FakeChild[] = [];
+  const calls: Array<{ command: string; args: string[] }> = [];
+  const smtcProcess = new SmtcProcess({
+    spawnImpl: (command, args) => {
+      calls.push({ command, args });
+      const child = new FakeChild();
+      children.push(child);
+      return child as unknown as ChildProcess;
+    },
+  });
+
+  const success = smtcProcess.seek(45_000);
+  const first = children[0];
+  assert.ok(first);
+  assert.equal(calls[0]?.command, 'powershell.exe');
+  const decoded = Buffer.from(calls[0]?.args.at(-1) ?? '', 'base64').toString('utf16le');
+  assert.match(decoded, /\$requestMs = 45000\b/);
+  first.stdout.write('noise\n{"ok":true,"sought":true}\n');
+  first.emit('close', 0, null);
+  await success;
+
+  const refused = smtcProcess.seek(1000);
+  const second = children[1];
+  assert.ok(second);
+  second.stdout.write('{"ok":true,"sought":false}\n');
+  second.emit('close', 0, null);
+  await assert.rejects(refused, /could not move to that point/);
+
+  const missing = smtcProcess.seek(1000);
+  const third = children[2];
+  assert.ok(third);
+  third.stdout.write('{"ok":false,"error":"Spotify is not open in the desktop app."}\n');
+  third.emit('close', 0, null);
+  await assert.rejects(missing, /Spotify is not open in the desktop app/);
+
+  const crashed = smtcProcess.seek(1000);
+  const fourth = children[3];
+  assert.ok(fourth);
+  fourth.stdout.write('not json\n');
+  fourth.emit('close', 1, null);
+  await assert.rejects(crashed, /could not change the song position/);
+
+  const spawnFailure = new SmtcProcess({
+    spawnImpl: () => {
+      throw new Error('powershell missing');
+    },
+  });
+  await assert.rejects(spawnFailure.seek(1000), /Could not reach Spotify/);
+});
+
+test('SmtcProcess.seek times out and stop cancels an in-flight seek', async () => {
+  const children: FakeChild[] = [];
+  const smtcProcess = new SmtcProcess({
+    seekTimeoutMs: 20,
+    spawnImpl: () => {
+      const child = new FakeChild();
+      children.push(child);
+      return child as unknown as ChildProcess;
+    },
+  });
+
+  await assert.rejects(smtcProcess.seek(1000), /took too long/);
+  const timedOut = children[0];
+  assert.ok(timedOut);
+  assert.equal(timedOut.killed, true);
+  timedOut.emit('close', null, null);
+  await sleep(10);
+
+  const pending = smtcProcess.seek(2000);
+  const inFlight = children[1];
+  assert.ok(inFlight);
+  smtcProcess.stop();
+  await assert.rejects(pending, /Lilt stopped/);
+  assert.equal(inFlight.killed, true);
 });

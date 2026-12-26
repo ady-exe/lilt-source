@@ -1,8 +1,19 @@
+import type { StatusDisplay } from '../config.ts';
 import type { Track } from '../types.ts';
 
 /** Discord Rich Presence limits. */
 export const MAX_TEXT = 128;
 export const MAX_BUTTON_LABEL = 32;
+
+/**
+ * Discord's status_display_type values: which activity field is shown after
+ * "Listening to…" in the member list.
+ */
+export const STATUS_DISPLAY_TYPE: Record<StatusDisplay, 0 | 1 | 2> = {
+  name: 0,
+  state: 1,
+  details: 2,
+};
 
 /**
  * Discord draws the activity card's two text lines on one line each before
@@ -17,8 +28,11 @@ export interface ActivityPayload {
   type: 2;
   details: string;
   state: string;
-  /** 2 = show the song (details) next to the app name in the member list. */
-  status_display_type: 2;
+  /**
+   * 0 = app name, 1 = state (the lyric), 2 = details (the song). Defaults to
+   * details, which is how Lilt has always looked in the member list.
+   */
+  status_display_type: 0 | 1 | 2;
   assets?: {
     large_image: string;
     large_text?: string;
@@ -47,6 +61,8 @@ export interface ActivityInput {
   listenButton: boolean;
   links: boolean;
   instrumentalText: string;
+  /** Defaults to "details" to match the original member-list status. */
+  statusDisplay?: StatusDisplay;
 }
 
 /** Cut text to Discord's limit without splitting emoji or other surrogate pairs. */
@@ -137,7 +153,7 @@ export function buildActivity(input: ActivityInput): ActivityResult {
     type: 2,
     details,
     state,
-    status_display_type: 2,
+    status_display_type: STATUS_DISPLAY_TYPE[input.statusDisplay ?? 'details'],
   };
 
   if (input.track.artworkUrl) {
@@ -167,12 +183,12 @@ export function buildActivity(input: ActivityInput): ActivityResult {
 }
 
 /** A friendly activity for the "Test Discord status" button. */
-export function buildTestActivity(): ActivityResult {
+export function buildTestActivity(statusDisplay: StatusDisplay = 'details'): ActivityResult {
   const payload: ActivityPayload = {
     type: 2,
     details: 'Lilt test — Discord RPC works',
     state: 'Play a song on Spotify to go live',
-    status_display_type: 2,
+    status_display_type: STATUS_DISPLAY_TYPE[statusDisplay],
   };
   return {
     payload,

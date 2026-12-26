@@ -2,18 +2,19 @@
 
 **Lilt** shows the Spotify lyric you are hearing right now on your Discord status:
 the song and artist (`Blinding Lights — The Weeknd`) plus the current synced lyric
-line — a lyric that fits one line sits below the song, a longer one uses both
-lines of the activity card (`I've been on my own` / `for long enough`) so it
-stays whole on phone and PC, and fast lyrics can appear as a compact group of
-lines capped to fit.
+line — a lyric that fits one card line sits below the song, a longer one uses both
+lines of the activity card (`I've been on my own` / `for long enough`) so it stays
+whole, and fast lyrics can appear as a compact group of lines capped to fit.
 
-Version **1.2.2** works with a **free Spotify account**. It needs no Spotify
-Premium, no Spotify Developer application, no Client ID and no Spotify login: it
-reads the Spotify **desktop app's** Windows media session on the same PC.
+Version **1.3.0** adds a seek slider to the dashboard and a **Discord status text**
+preference (Song, Lyric or App name). It still works with a **free Spotify
+account**: no Spotify Premium, no Spotify Developer application, no Client ID and
+no Spotify login. It reads the Spotify **desktop app's** Windows media session on
+the same PC.
 
 This is the private source repository. The public release repository
-([`ady-exe/lilt`](https://github.com/ady-exe/lilt)) holds only the README, licence,
-screenshots and release downloads.
+([`ady-exe/lilt`](https://github.com/ady-exe/lilt)) holds only the README, guide,
+licence, screenshots and release downloads.
 
 The end-user walkthrough lives in [`guide.md`](guide.md) (a copy is published in
 the public repository as its setup guide).
@@ -51,7 +52,7 @@ on the same PC with any Spotify account (free is fine).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 109 tests in 11 files, no network or real Discord/Spotify needed
+npm test           # 113 tests in 11 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt)
 ```
@@ -72,43 +73,47 @@ the built app while the Spotify desktop app plays and watch `/api/state`.
    then writes `dist/SHA256SUMS.txt` and `dist/LICENSE.txt`.
    Use `--skip-icon` to skip the browser/icon step.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.2.2`.
+   source repo, e.g. `git tag v1.3.0`.
 4. Copy the public files to the release repository working copy
    (`C:\Users\rosea\Projects\lilt-public`), commit and push it, then create the GitHub
-   release `v1.2.2` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.3.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
-(~89 MB, mostly Node). It needs no install and no Node on the target machine.
+(about 89 MB, mostly Node). It needs no install and no Node on the target machine.
 
 ## How it works
 
 ```
- Spotify desktop app
-        │ Windows media session (SMTC)
+                     ┌─ one-shot PowerShell seek helper ◀─ POST /api/playback/seek
+                     │        (TryChangePlaybackPositionAsync)
+                     v
+ Spotify desktop app ── Windows media session (SMTC)
+        │
         v
- PowerShell helper (embedded script, 250 ms poll)  ──JSON lines──▶  SmtcProcess
-                                                                        │
-                                                                        v
-                     ┌──────────────────────────────────────────────▶ LocalPlayer
-                     │                                                      │ SmtcSample
-                     │                                                      v
+ PowerShell polling helper (embedded script, 250 ms poll) ──JSON lines──▶ SmtcProcess
+                                                                              │
+                                                                              v
+                     ┌────────────────────────────────────────────────▶ LocalPlayer
+                     │                                                         │ SmtcSample
+                     │                                                         v
                LRCLIB  ◀── LyricsService ◀────────────────────────── LiltApp ──▶ ArtworkService ──▶ Deezer / iTunes Search API
-                                                                    │
-                                                                    v
-                                                          LyricGrouper ──▶ PresencePublisher
-                                                       (group fast lines, dedupe, 5-per-20.1s, latest-wins)
-                                                                    │
-                                                                    v
-                                                                DiscordIpc ──▶ Discord desktop app
-                                                                    
-                                                        DashboardServer
-                                                    127.0.0.1:43820 (HTML/JS/CSS + JSON API)
+                                                                       │
+                                                                       v
+                                                                 LyricGrouper ──▶ PresencePublisher
+                                                              (group fast lines, dedupe, 5-per-20.1s, latest-wins)
+                                                                       │
+                                                                       v
+                                                                  DiscordIpc ──▶ Discord desktop app
+
+                                                               DashboardServer
+                                                            127.0.0.1:43820 (HTML/JS/CSS + JSON API)
 ```
 
 1. **Local playback** (`src/local/smtc.ts`, `src/local/player.ts`)
-   - `smtc.ts` holds the embedded PowerShell script and turns its JSON lines into
-     `SmtcEvent`s (`ready`, `error`, `sample`) and then `PlayerUpdate`s.
+   - `smtc.ts` holds the embedded PowerShell scripts and turns their JSON lines
+     into typed events. `parseSmtcLine` handles the polling helper (`ready`,
+     `error`, `sample`); `updateFromSample` maps a sample to a `PlayerUpdate`.
    - `SmtcProcess` spawns `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy
      Bypass -EncodedCommand <base64 UTF-16LE>` — the script is passed on the command
      line, so no temporary file is written. It reads Windows'
@@ -126,12 +131,21 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
      `found: false`; titles or artists matching `advertisement|ad|advert|ad break`
      produce a sample with `state: 'ad'`; other states become `paused`. A fresh
      `RequestAsync()` is used if the session is stale so a Spotify restart is found.
-   - The helper watches its parent Node process (`GetProcessById` + `HasExited`) and
-     exits on its own if Lilt dies, so it cannot be left behind. `LocalPlayer` stamps
-     each sample: it records the local epoch clock, subtracts the transport delay
-     (`nowEpoch − sampledAt`, clamped to 0–5000 ms) from the monotonic receive time
-     to get `measuredAt`, maps ads to `{ kind: 'ad' }`, and maps not-found/stopped to
-     `{ kind: 'nothing' }`. It also keeps `{ detected, error }` for the dashboard.
+   - The polling helper watches its parent Node process (`GetProcessById` +
+     `HasExited`) and exits on its own if Lilt dies, so it cannot be left behind.
+     `LocalPlayer` stamps each sample: it records the local epoch clock, subtracts
+     the transport delay (`nowEpoch − sampledAt`, clamped to 0–5000 ms) from the
+     monotonic receive time to get `measuredAt`, maps ads to `{ kind: 'ad' }`, and
+     maps not-found/stopped to `{ kind: 'nothing' }`. It also keeps
+     `{ detected, error }` for the dashboard.
+   - **Seeking** is separate and one-shot: `SmtcProcess.seek(positionMs)` spawns
+     `powershell.exe` with the embedded `SEEK_SCRIPT` (same encoded-command
+     approach), hidden, with a 10 s timeout and its own child process tracking.
+     The script checks `Controls.IsPlaybackPositionEnabled`, computes
+     `StartTime.Ticks + positionMs * 10000` (SMTC wants 100 ns ticks from the
+     timeline start), calls `TryChangePlaybackPositionAsync`, and prints
+     `{ok, sought}`. `parseSmtcSeekLine` turns that into success or a friendly
+     error; `stop()` cancels in-flight seeks. `LocalPlayer.seek` simply delegates.
    - `Track.id` is `smtc:<artist>|<title>` (SMTC exposes no track ID), `kind` is
      `track`, `url` is a Spotify **search** URL (`open.spotify.com/search/<artist title>`),
      and `artworkUrl` starts empty for the artwork lookup.
@@ -178,34 +192,35 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
    and uses a beam search to pick a block partition — max 16 units and 68 code
    points per block (`MAX_LYRIC_TEXT`, two card lines of about 34) — whose
    boundaries all land on free slots in Discord's 5-per-20.1 s budget,
-   minimising how early later lines are revealed. Slow
-   lyrics therefore stay line by line and only fast passages are packed. While a
-   slot is full the plan starts from where playback will be when it opens; the
-   publisher window is still enforced as a safety net. `LyricGrouper` caches the
-   active block and its units (keyed by the lyric lines, duration and
-   instrumental text) and keeps the same state until the block has played out,
-   with a re-plan on a seek outside it, a lyric/settings change or a track
-   change.
+   minimising how early later lines are revealed. Slow lyrics therefore stay
+   line by line and only fast passages are packed. While a slot is full the plan
+   starts from where playback will be when it opens; the publisher window is
+   still enforced as a safety net. `LyricGrouper` caches the active block and its
+   units (keyed by the lyric lines, duration and instrumental text) and keeps the
+   same state until the block has played out, with a re-plan on a seek outside it,
+   a lyric/settings change or a track change.
 5. **Discord** (`src/presence/`) — `discord.ts` is a small client for Discord's
    local IPC pipe (`\\.\pipe\discord-ipc-N`, frames are
    `<op:u32le><len:u32le><json>`): handshake, READY, `SET_ACTIVITY`, ping/pong and
-   automatic reconnection. `activity.ts` builds the activity payload by default
-   with application `type: 2` and `status_display_type: 2`. A lyric that fits one
-   card line (about 34 code points) keeps `details` = `Title — Artist` and
-   `state` = the lyric, with the album (or artist, then title) as the artwork
-   hover. A longer lyric — up to 68 code points, or the planned grouped text —
-   is split at a balanced word break by `splitCardLines` and uses both lines
-   (`details` = first half, `state` = second half); `Title — Artist` moves to
-   `assets.large_text` so nothing gets ellipsized on the card, and text over 68
-   code points is truncated with `…` first. Both fields are padded to Discord's
-   2-character minimum and capped at its 128-code-point API limit. Artwork is
-   `assets.large_image`, with optional `details_url`/`large_url` (the Spotify
-   search URL), optional `Listen on Spotify` button, and `timestamps` only while
-   playing with a known length. `publisher.ts`
-   enforces Discord's limit of **5 updates per 20.1 s** as a safety net: when the
-   window is full it schedules one wake-up and sends whatever state is desired
-   *then* — passed ideas are skipped, never queued. Updates are deduped by a
-   signature; a start-time drift of more than 1 s (a seek) is resent. Its
+   automatic reconnection. `activity.ts` builds the activity payload with
+   application `type: 2` and `status_display_type` from `config.statusDisplay`:
+   `name` → `0`, `state` → `1`, `details` → `2` (the default; `0|1|2` map to
+   `STATUS_DISPLAY_TYPE`). The same preference is used by normal activity and
+   `buildTestActivity`. A lyric that fits one card line (about 34 code points)
+   keeps `details` = `Title — Artist` and `state` = the lyric, with the album
+   (or artist, then title) as the artwork hover. A longer lyric — up to 68 code
+   points, or the planned grouped text — is split at a balanced word break by
+   `splitCardLines` and uses both lines (`details` = first half, `state` = second
+   half); `Title — Artist` moves to `assets.large_text` so nothing gets ellipsized
+   on the card, and text over 68 code points is truncated with `…` first. Both
+   fields are padded to Discord's 2-character minimum and capped at its
+   128-code-point API limit. Artwork is `assets.large_image`, with optional
+   `details_url`/`large_url` (the Spotify search URL), optional `Listen on
+   Spotify` button, and `timestamps` only while playing with a known length.
+   `publisher.ts` enforces Discord's limit of **5 updates per 20.1 s** as a safety
+   net: when the window is full it schedules one wake-up and sends whatever state
+   is desired *then* — passed ideas are skipped, never queued. Updates are deduped
+   by a signature; a start-time drift of more than 1 s (a seek) is resent. Its
    `getRecentSends()` feeds the real send history to the planner.
 6. **Local server** (`src/server/server.ts`) — serves the dashboard and a JSON API
    on `127.0.0.1` only. Requests with a foreign `Host` header are rejected
@@ -214,13 +229,20 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
    Content-Security-Policy. Unknown `/api/*` GETs return 404, known POST endpoints
    with the wrong method return 405. The dashboard polls `/api/state` every 400 ms
    and pauses while the tab is hidden. There are no Spotify login, callback or
-   logout routes anymore.
+   logout routes.
+   - **Seeking:** `POST /api/playback/seek` takes `{ "positionMs": number }`.
+     `LiltApp.seekPlayback` validates the number and range against the current
+     track's duration, awaits `LocalPlayer.seek`, maps errors to `UserError`
+     (HTTP 400 with a friendly message), then **optimistically** sets the local
+     playback snapshot to the target (`progressMs`, `measuredAt`) and ticks so
+     the lyric and Discord progress bar jump immediately without waiting for the
+     next SMTC sample.
 
 ### Data folder
 
 | File | Contents |
 | --- | --- |
-| `config.json` | Discord Application ID and preferences. Safe to edit or delete while Lilt is stopped. |
+| `config.json` | Discord Application ID and preferences, including `statusDisplay` (`name` \| `state` \| `details`, default `details`). Safe to edit or delete while Lilt is stopped. |
 | `lilt.log` | Rotates to `lilt.log.old` past 512 KB. |
 | `secrets.json` | **No longer used.** Lilt 1.0 stored Spotify tokens here; `Store` deletes any leftover file on launch. |
 
@@ -231,6 +253,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | `GET /` | Dashboard page. |
 | `GET /api/state` | Full dashboard state (`version`, `config`, `spotify: { detected, error }`, `discord`, `presence`, `absence`, `nowPlaying`). Never includes secrets. |
 | `POST /api/config` | Validate and apply a partial settings patch; reconnect Discord when its ID changes. |
+| `POST /api/playback/seek` | Jump to `positionMs` in the current track; returns the updated state. |
 | `POST /api/presence/test` | Show a "listening to Lilt" test activity for 8 s. |
 | `POST /api/discord/reconnect` | Drop and re-open the Discord pipe. |
 
@@ -239,12 +262,12 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | Path | What it does |
 | --- | --- |
 | `src/main.ts` | Entry point: data folder, logger, bundles the UI files as text, starts `LiltApp`, opens the browser, handles "already running" and shutdown. |
-| `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric and artwork loading/hold/retry rules, and the backend methods. |
-| `src/local/smtc.ts` | Embedded PowerShell SMTC helper script, JSON line parser (`parseSmtcLine`), sample → `PlayerUpdate` mapping (`updateFromSample`), Spotify search URL builder. |
-| `src/local/player.ts` | `SmtcProcess` (spawn, restart, generation guards, command line), `LocalPlayer` (transport-delay stamping, status), `PlaybackSource` interface for tests. |
+| `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric and artwork loading/hold/retry rules, seek validation/optimistic update, and the backend methods. |
+| `src/local/smtc.ts` | Embedded PowerShell SMTC polling and one-shot seek scripts, JSON line parsers (`parseSmtcLine`, `parseSmtcSeekLine`), sample → `PlayerUpdate` mapping (`updateFromSample`), Spotify search URL builder. |
+| `src/local/player.ts` | `SmtcProcess` (polling helper spawn/restart, active-seek cancellation, one-shot seek), `LocalPlayer` (transport-delay stamping, status, seek delegation), `PlaybackSource` interface for tests. |
 | `src/artwork.ts` | Deezer + iTunes Search API lookup, strict `pickDeezerArtwork`/`pickArtwork` matchers, `ArtworkService` LRU cache. |
 | `src/types.ts` | Shared types: `Track`, `PlaybackSnapshot`, `PlayerUpdate`, `SpotifyStatus`, `DiscordStatus`, lyrics results. |
-| `src/config.ts` | Defaults, `normalizeConfig`, `validateConfigPatch`, display strings. Ignores legacy `spotifyClientId`. |
+| `src/config.ts` | Defaults, `normalizeConfig`, `validateConfigPatch`, `STATUS_DISPLAY_VALUES`/`StatusDisplay`, display strings. Ignores legacy `spotifyClientId`. |
 | `src/store.ts` | Atomic JSON reads/writes for config, log path, platform data folders; deletes legacy `secrets.json`. |
 | `src/log.ts` | Console + rotating file logger (`silentLog` for tests). |
 | `src/nowPlaying.ts` | `clampPosition`, `positionAt`, and converting `CurrentLyrics` into what the user sees. |
@@ -252,7 +275,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | `src/lyrics/lrc.ts` | LRC parser and `findActiveLine` binary search. |
 | `src/lyrics/lrclib.ts` | LRCLIB client, title/artist cleaning, candidate scoring, friendly errors, one retry on 5xx. |
 | `src/lyrics/service.ts` | LRU lyric cache, in-flight dedupe, result classification. |
-| `src/presence/activity.ts` | Builds Discord activity payloads (including splitting long lyrics across both card lines) and signatures. |
+| `src/presence/activity.ts` | Builds Discord activity payloads (status display type, splitting long lyrics across both card lines) and signatures. |
 | `src/presence/planner.ts` | Lyric units, line joining, look-ahead block planning (beam search over Discord's update window) and `LyricGrouper` cache. |
 | `src/presence/publisher.ts` | Rate-limited, deduping, latest-wins activity publisher (safety net for the planner) and recent-send history. |
 | `src/presence/discord.ts` | Discord IPC client: framing, pipe discovery, handshake, reconnect. |
@@ -260,12 +283,12 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
-| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS; `assets.d.ts` declares the text imports. Connections card only has the Discord Application ID and status tools. |
+| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: now playing card with seek slider, Discord status text picker, connection and preference forms. |
 | `assets/icon.svg` | App icon / logo source. |
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |
 | `scripts/package.mjs` | Produces `dist/Lilt.exe` and checksums. |
-| `test/*.test.ts` | Unit + integration tests (`app.test.ts` drives the full flow through HTTP with a fake playback source; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`; `planner.test.ts` simulates slow and fast lyrics against the update window). |
+| `test/*.test.ts` | Unit + integration tests (`app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump and statusDisplay persistence; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window). |
 | `docs/` | Screenshots used by the public README and guide. |
 
 ## Design notes
@@ -289,6 +312,11 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
   gets a free slot — slow lyrics stay line by line. `publisher.ts` bounds itself
   to the same window as a safety net and always sends whatever is current when a
   slot opens, never a stale backlog.
+- **Seeking is local and explicit.** The dashboard's slider only posts a target
+  position to the local server; the backend validates it against the current
+  track and asks Spotify's own Windows media session to move. A refused or
+  failed seek returns a `UserError` and leaves the local playback snapshot
+  unchanged. A successful seek jumps the snapshot and lyric immediately.
 - **No secrets in the browser.** The dashboard receives status booleans and
   errors, never credentials. State-changing routes are same-origin POSTs only.
 - **Local playback has no account surface.** There is no Spotify token, OAuth
@@ -302,8 +330,8 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
    what appears as "Listening to …". The Discord **desktop** app must be running.
 2. **Spotify** — install the **Spotify desktop app** on the same PC and sign in
    with any account (free or Premium). Nothing is registered or pasted into Lilt.
-   Playback must happen in that desktop app on this PC; phone or other-device
-   playback is not visible through the Windows media session.
+   Playback must happen in that desktop app on this PC; other devices and the web
+   player are not visible through the Windows media session.
 
 ## Network calls
 

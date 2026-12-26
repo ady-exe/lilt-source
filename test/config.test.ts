@@ -24,6 +24,7 @@ test('DEFAULT_CONFIG has sensible defaults', () => {
     links: true,
     instrumentalText: '♪ ♪',
     lyricDelayMs: 0,
+    statusDisplay: 'details',
   });
 });
 
@@ -39,6 +40,7 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     links: 0,
     instrumentalText: '   ',
     lyricDelayMs: Number.NaN,
+    statusDisplay: 'banner',
   });
   assert.deepEqual(cleaned, {
     discordClientId: DISCORD_ID,
@@ -47,7 +49,15 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     links: true,
     instrumentalText: DEFAULT_INSTRUMENTAL_TEXT,
     lyricDelayMs: 0,
+    statusDisplay: 'details',
   });
+
+  // Older config files without the preference get the classic song display.
+  assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).statusDisplay, 'details');
+  assert.equal(normalizeConfig({ statusDisplay: 'name' }).statusDisplay, 'name');
+  assert.equal(normalizeConfig({ statusDisplay: 'state' }).statusDisplay, 'state');
+  assert.equal(normalizeConfig({ statusDisplay: 'details' }).statusDisplay, 'details');
+  assert.equal(normalizeConfig({ statusDisplay: 1 }).statusDisplay, 'details');
 });
 
 test('normalizeConfig ignores the old Spotify Client ID from Lilt 1.0 settings', () => {
@@ -85,6 +95,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     links: false,
     instrumentalText: '  ~ ~  ',
     lyricDelayMs: 250,
+    statusDisplay: 'state',
   });
   assert.deepEqual(patch, {
     discordClientId: DISCORD_ID,
@@ -93,6 +104,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     links: false,
     instrumentalText: '~ ~',
     lyricDelayMs: 250,
+    statusDisplay: 'state',
   });
 });
 
@@ -123,6 +135,13 @@ test('validateConfigPatch produces friendly errors for bad input', () => {
 
   assert.deepEqual(validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MIN }), { lyricDelayMs: LYRIC_DELAY_MIN });
   assert.deepEqual(validateConfigPatch({ lyricDelayMs: LYRIC_DELAY_MAX }), { lyricDelayMs: LYRIC_DELAY_MAX });
+
+  for (const display of ['name', 'state', 'details'] as const) {
+    assert.deepEqual(validateConfigPatch({ statusDisplay: display }), { statusDisplay: display });
+  }
+  for (const bad of ['banner', 'Details', '', 2, null, undefined]) {
+    assert.throws(() => validateConfigPatch({ statusDisplay: bad }), /name, state or details/);
+  }
 });
 
 test('Store saves and reloads config as JSON and removes old Spotify tokens', (t: TestContext) => {

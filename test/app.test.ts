@@ -23,6 +23,8 @@ const ASSETS = {
 class FakePlaybackSource implements PlaybackSource {
   handlers: PlaybackSourceHandlers | null = null;
   stopped = false;
+  seekCalls: number[] = [];
+  seekError: Error | null = null;
 
   start(handlers: PlaybackSourceHandlers): void {
     this.handlers = handlers;
@@ -31,6 +33,11 @@ class FakePlaybackSource implements PlaybackSource {
   stop(): void {
     this.stopped = true;
     this.handlers = null;
+  }
+
+  async seek(positionMs: number): Promise<void> {
+    this.seekCalls.push(positionMs);
+    if (this.seekError) throw this.seekError;
   }
 
   emit(overrides: Partial<SmtcSample> = {}): void {
@@ -221,6 +228,28 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(oldLogout.status, 404);
   assert.match(await errorFrom(oldLogout), /Unknown API endpoint/);
 
+  const badStatusDisplay = await postJson(base, '/api/config', { statusDisplay: 'banner' });
+  assert.equal(badStatusDisplay.status, 400);
+  assert.match(await errorFrom(badStatusDisplay), /name, state or details/);
+
+  // --- Seeking input checks before anything plays ---------------------------
+  const getSeek = await fetch(`${base}/api/playback/seek`);
+  assert.equal(getSeek.status, 405);
+  const seekWrongType = await fetch(`${base}/api/playback/seek`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'positionMs=1000',
+  });
+  assert.equal(seekWrongType.status, 400);
+  assert.match(await errorFrom(seekWrongType), /JSON/);
+  const seekBadBody = await postJson(base, '/api/playback/seek', { positionMs: '10' });
+  assert.equal(seekBadBody.status, 400);
+  assert.match(await errorFrom(seekBadBody), /number of milliseconds/);
+  const seekNothing = await postJson(base, '/api/playback/seek', { positionMs: 1000 });
+  assert.equal(seekNothing.status, 400);
+  assert.match(await errorFrom(seekNothing), /Nothing is playing/);
+  assert.deepEqual(source.seekCalls, []);
+
   // --- Playback, artwork and lyrics -----------------------------------------
   source.emit();
   await waitFor(
@@ -269,6 +298,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     listenButton: false,
     links: false,
     instrumentalText: 'La la',
+    statusDisplay: 'name',
   });
   assert.equal(prefsResponse.status, 200);
   const prefs = (await prefsResponse.json()) as DashboardState;
@@ -279,6 +309,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     links: false,
     instrumentalText: 'La la',
     lyricDelayMs: 0,
+    statusDisplay: 'name',
   });
   assert.equal(prefs.nowPlaying?.lyrics.line, 'First sung line');
   assert.deepEqual(store.loadConfig(), prefs.config);
@@ -290,6 +321,33 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(lyricRequests, 1);
   assert.equal(artworkRequests, 1);
   assert.equal(deezerRequests, 1);
+
+  // --- Seeking ---------------------------------------------------------------
+  for (const bad of [-1, 200_001, 999_999]) {
+    const response = await postJson(base, '/api/playback/seek', { positionMs: bad });
+    assert.equal(response.status, 400);
+    assert.match(await errorFrom(response), /inside the song/);
+  }
+  assert.deepEqual(source.seekCalls, [], 'out-of-range positions never reach Spotify');
+
+  source.seekError = new Error('Spotify could not move to that point in the song.');
+  const failedSeek = await postJson(base, '/api/playback/seek', { positionMs: 40_000 });
+  assert.equal(failedSeek.status, 400);
+  assert.match(await errorFrom(failedSeek), /Spotify could not move/);
+  assert.deepEqual(source.seekCalls, [40_000]);
+  const afterFailed = await getState();
+  assert.ok((afterFailed.nowPlaying?.positionMs ?? 0) < 30_000, 'a failed seek leaves playback where it was');
+  assert.equal(afterFailed.nowPlaying?.lyrics.line, 'First sung line');
+  source.seekError = null;
+
+  const seekResponse = await postJson(base, '/api/playback/seek', { positionMs: 31_000 });
+  assert.equal(seekResponse.status, 200);
+  const sought = (await seekResponse.json()) as DashboardState;
+  assert.deepEqual(source.seekCalls, [40_000, 31_000]);
+  assert.equal(sought.nowPlaying?.lyrics.line, 'Second sung line', 'the lyric follows the optimistic jump');
+  assert.ok((sought.nowPlaying?.positionMs ?? 0) >= 31_000);
+  assert.ok((sought.nowPlaying?.positionMs ?? 0) < 33_000);
+  assert.equal((await getState()).absence, null);
 
   // --- Ads, silence and coming back -----------------------------------------
   source.emit({ state: 'ad', title: 'Advertisement', artist: 'Spotify' });

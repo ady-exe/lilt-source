@@ -246,6 +246,20 @@ test('the signature ignores timestamps but tracks what is shown', () => {
   assert.notEqual(base.signature, noButton.signature);
 });
 
+test('buildActivity maps the Discord status display preference to status_display_type', () => {
+  assert.equal(buildActivity(input({ statusDisplay: 'name' })).payload.status_display_type, 0);
+  assert.equal(buildActivity(input({ statusDisplay: 'state' })).payload.status_display_type, 1);
+  assert.equal(buildActivity(input({ statusDisplay: 'details' })).payload.status_display_type, 2);
+  assert.equal(buildActivity(input()).payload.status_display_type, 2, 'details stays the default');
+
+  const byName = buildActivity(input({ statusDisplay: 'name' }));
+  const byState = buildActivity(input({ statusDisplay: 'state' }));
+  const byDetails = buildActivity(input({ statusDisplay: 'details' }));
+  assert.notEqual(byName.signature, byState.signature);
+  assert.notEqual(byState.signature, byDetails.signature);
+  assert.equal(byName.payload.details, byDetails.payload.details, 'only the member-list display type changes');
+});
+
 test('buildTestActivity produces a friendly listening activity', () => {
   const result = buildTestActivity();
   assert.equal(result.payload.type, 2);
@@ -254,4 +268,8 @@ test('buildTestActivity produces a friendly listening activity', () => {
   assert.match(result.payload.details, /Lilt/);
   assert.ok(Array.from(result.payload.state).length >= 2);
   assert.equal(typeof result.signature, 'string');
+
+  assert.equal(buildTestActivity('name').payload.status_display_type, 0);
+  assert.equal(buildTestActivity('state').payload.status_display_type, 1);
+  assert.equal(buildTestActivity('details').payload.status_display_type, 2);
 });

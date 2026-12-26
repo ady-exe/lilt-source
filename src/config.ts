@@ -7,6 +7,11 @@ export const LOADING_LYRICS_TEXT = 'Finding lyrics…';
 export const LYRIC_DELAY_MIN = -5000;
 export const LYRIC_DELAY_MAX = 5000;
 
+/** What Discord shows after "Listening to…" in the member list. */
+export const STATUS_DISPLAY_VALUES = ['name', 'state', 'details'] as const;
+export type StatusDisplay = (typeof STATUS_DISPLAY_VALUES)[number];
+export const DEFAULT_STATUS_DISPLAY: StatusDisplay = 'details';
+
 export interface AppConfig {
   /** Discord application (client) ID. Empty turns Discord presence off. */
   discordClientId: string;
@@ -20,6 +25,8 @@ export interface AppConfig {
   instrumentalText: string;
   /** Positive values show lyrics later; negative values show them earlier. */
   lyricDelayMs: number;
+  /** Which activity field Discord puts next to the app name (status_display_type). */
+  statusDisplay: StatusDisplay;
 }
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -29,7 +36,12 @@ export const DEFAULT_CONFIG: AppConfig = {
   links: true,
   instrumentalText: DEFAULT_INSTRUMENTAL_TEXT,
   lyricDelayMs: 0,
+  statusDisplay: DEFAULT_STATUS_DISPLAY,
 };
+
+function isStatusDisplay(value: unknown): value is StatusDisplay {
+  return typeof value === 'string' && (STATUS_DISPLAY_VALUES as readonly string[]).includes(value);
+}
 
 const DISCORD_ID_PATTERN = /^\d{17,20}$/;
 
@@ -60,6 +72,7 @@ export function normalizeConfig(raw: unknown): AppConfig {
       ? Array.from(instrumental).slice(0, 128).join('')
       : DEFAULT_INSTRUMENTAL_TEXT,
     lyricDelayMs: clamp(delay, LYRIC_DELAY_MIN, LYRIC_DELAY_MAX),
+    statusDisplay: isStatusDisplay(raw.statusDisplay) ? raw.statusDisplay : DEFAULT_STATUS_DISPLAY,
   };
 }
 
@@ -105,6 +118,13 @@ export function validateConfigPatch(input: unknown): Partial<AppConfig> {
       throw new UserError(`Lyric delay must be between ${LYRIC_DELAY_MIN} and ${LYRIC_DELAY_MAX} milliseconds.`);
     }
     patch.lyricDelayMs = value;
+  }
+
+  if ('statusDisplay' in input) {
+    if (!isStatusDisplay(input.statusDisplay)) {
+      throw new UserError('Status display must be name, state or details.');
+    }
+    patch.statusDisplay = input.statusDisplay;
   }
 
   return patch;

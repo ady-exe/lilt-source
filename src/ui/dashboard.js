@@ -19,6 +19,9 @@
     artist: byId('now-artist'),
     lyric: byId('now-lyric'),
     progress: byId('now-progress'),
+    seek: byId('seek'),
+    seekSlider: byId('seek-slider'),
+    seekCaption: byId('seek-caption'),
     progressFill: byId('progress-fill'),
     timePos: byId('time-pos'),
     timeDur: byId('time-dur'),
@@ -45,6 +48,7 @@
     prefLinks: byId('pref-links'),
     prefInstrumental: byId('pref-instrumental'),
     prefDelay: byId('pref-delay'),
+    statusDisplayInputs: document.querySelectorAll('input[name="pref-status-display"]'),
   };
 
   var state = null;
@@ -72,6 +76,17 @@
   var artToken = 0;
   var lastProgressText = '';
   var lastProgressWidth = '';
+
+  // Scrubbing: while the slider is dragged or a seek request is in flight the
+  // progress bar previews the requested position instead of the last sample.
+  var seek = {
+    trackId: '',
+    dragging: false,
+    dragSeconds: 0,
+    pending: null,
+    queuedMs: null,
+    requestId: 0,
+  };
 
   // ---------------------------------------------------------------------------
   // Small helpers
@@ -187,6 +202,16 @@
     render();
   }
 
+  // A successful seek returns fresh state from the server. Apply it even if a
+  // slower poll that started earlier happened to land in the meantime.
+  function applyServerState(result) {
+    if (!result) return;
+    if (result.sequence > lastAppliedSequence) lastAppliedSequence = result.sequence;
+    state = result.data;
+    stateReceivedAt = performance.now();
+    render();
+  }
+
   function poll() {
     if (pollInFlight || document.hidden) return;
     pollInFlight = true;
@@ -278,6 +303,13 @@
     }
   }
 
+  function selectedStatusDisplay() {
+    for (var i = 0; i < el.statusDisplayInputs.length; i++) {
+      if (el.statusDisplayInputs[i].checked) return el.statusDisplayInputs[i].value;
+    }
+    return 'details';
+  }
+
   function renderPreferences() {
     if (preferencesDirty) return;
     var config = state.config;
@@ -286,6 +318,10 @@
     el.prefLinks.checked = Boolean(config.links);
     if (document.activeElement !== el.prefInstrumental) el.prefInstrumental.value = config.instrumentalText;
     if (document.activeElement !== el.prefDelay) el.prefDelay.value = String(config.lyricDelayMs);
+    var wantedDisplay = config.statusDisplay || 'details';
+    for (var i = 0; i < el.statusDisplayInputs.length; i++) {
+      el.statusDisplayInputs[i].checked = el.statusDisplayInputs[i].value === wantedDisplay;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -349,12 +385,33 @@
 
   function renderProgressVisibility(visible) {
     el.progress.hidden = !visible;
+    el.seekSlider.disabled = !visible;
+  }
+
+  function syncSeekUiState() {
+    var mode = seek.dragging ? 'dragging' : seek.pending ? 'seeking' : '';
+    if (el.progress.dataset.state !== mode) el.progress.dataset.state = mode;
+    var caption = mode === 'dragging' ? 'Release to seek' : mode === 'seeking' ? 'Seeking…' : 'Drag to seek';
+    if (el.seekCaption.textContent !== caption) el.seekCaption.textContent = caption;
+    if (mode === 'seeking') el.seekSlider.setAttribute('aria-busy', 'true');
+    else el.seekSlider.removeAttribute('aria-busy');
+  }
+
+  function resetSeekState() {
+    seek.trackId = '';
+    seek.dragging = false;
+    seek.dragSeconds = 0;
+    seek.pending = null;
+    seek.queuedMs = null;
+    lastProgressText = '';
+    syncSeekUiState();
   }
 
   function renderNow() {
     var nowPlaying = state.nowPlaying;
 
     if (!nowPlaying) {
+      if (seek.trackId || seek.dragging || seek.pending) resetSeekState();
       renderProgressVisibility(false);
       clearArt();
 
@@ -388,6 +445,15 @@
         ? 'loading'
         : 'playing';
 
+    if (seek.trackId !== track.id) {
+      seek.trackId = track.id;
+      seek.dragging = false;
+      seek.queuedMs = null;
+      if (seek.pending && seek.pending.trackId !== track.id) seek.pending = null;
+      lastProgressText = '';
+      syncSeekUiState();
+    }
+
     setMode(mode);
     setText(el.badge, 'badge', mode === 'paused' ? 'Paused' : mode === 'loading' ? 'Finding lyrics' : 'Playing');
     setText(el.title, 'title', track.title);
@@ -402,6 +468,8 @@
     renderProgressVisibility(nowPlaying.durationMs > 0);
     if (nowPlaying.durationMs > 0) {
       el.timeDur.textContent = formatTime(nowPlaying.durationMs);
+      var maxSeconds = String(Math.max(1, Math.round(nowPlaying.durationMs / 1000)));
+      if (el.seekSlider.max !== maxSeconds) el.seekSlider.max = maxSeconds;
     }
   }
 
@@ -463,8 +531,18 @@
   function drawProgress() {
     var nowPlaying = state && state.nowPlaying;
     if (nowPlaying && nowPlaying.durationMs > 0) {
-      var position = nowPlaying.positionMs;
-      if (nowPlaying.isPlaying) position += performance.now() - stateReceivedAt;
+      var nowPerf = performance.now();
+      var position;
+
+      if (seek.dragging) {
+        position = seek.dragSeconds * 1000;
+      } else if (seek.pending) {
+        position = seek.queuedMs != null ? seek.queuedMs : seek.pending.targetMs;
+        if (nowPlaying.isPlaying) position += Math.max(0, nowPerf - seek.pending.startedAt);
+      } else {
+        position = nowPlaying.positionMs;
+        if (nowPlaying.isPlaying) position += nowPerf - stateReceivedAt;
+      }
       position = Math.min(nowPlaying.durationMs, Math.max(0, position));
 
       var width = ((position / nowPlaying.durationMs) * 100).toFixed(2) + '%';
@@ -476,9 +554,84 @@
       if (timeText !== lastProgressText) {
         lastProgressText = timeText;
         el.timePos.textContent = timeText;
+        el.seekSlider.setAttribute('aria-valuetext', timeText + ' of ' + formatTime(nowPlaying.durationMs));
+      }
+
+      if (!seek.dragging) {
+        var seconds = String(Math.min(Number(el.seekSlider.max), Math.round(position / 1000)));
+        if (el.seekSlider.value !== seconds) el.seekSlider.value = seconds;
       }
     }
     window.requestAnimationFrame(drawProgress);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Seeking
+  // ---------------------------------------------------------------------------
+
+  function startSeek(targetMs, trackId) {
+    var id = ++seek.requestId;
+    seek.pending = {
+      id: id,
+      trackId: trackId,
+      targetMs: targetMs,
+      startedAt: performance.now(),
+    };
+    seek.queuedMs = null;
+    syncSeekUiState();
+
+    post('/api/playback/seek', { positionMs: targetMs })
+      .then(function (result) {
+        if (!seek.pending || seek.pending.id !== id) return;
+        var queued = seek.queuedMs;
+        seek.pending = null;
+        seek.queuedMs = null;
+        applyServerState(result);
+        if (queued != null) {
+          startSeek(queued, trackId);
+          return;
+        }
+        syncSeekUiState();
+      })
+      .catch(function (error) {
+        if (!seek.pending || seek.pending.id !== id) return;
+        seek.pending = null;
+        seek.queuedMs = null;
+        syncSeekUiState();
+        showToast(error.message, 'error');
+        poll();
+      });
+  }
+
+  function queueSeek(targetMs) {
+    var nowPlaying = state && state.nowPlaying;
+    if (!nowPlaying || !(nowPlaying.durationMs > 0)) return;
+    var clamped = Math.max(0, Math.min(nowPlaying.durationMs, Math.round(targetMs)));
+
+    if (seek.pending && seek.pending.trackId === nowPlaying.track.id) {
+      // One seek at a time; if the user keeps scrubbing, jump to the latest
+      // position as soon as the current request resolves.
+      seek.queuedMs = clamped;
+      syncSeekUiState();
+      return;
+    }
+    startSeek(clamped, nowPlaying.track.id);
+  }
+
+  function handleSeekInput() {
+    if (!state || !state.nowPlaying || !(state.nowPlaying.durationMs > 0)) return;
+    seek.dragging = true;
+    seek.dragSeconds = Number(el.seekSlider.value);
+    syncSeekUiState();
+  }
+
+  function handleSeekChange() {
+    if (!state || !state.nowPlaying || !(state.nowPlaying.durationMs > 0)) return;
+    seek.dragging = false;
+    var seconds = Number(el.seekSlider.value);
+    if (!Number.isFinite(seconds)) seconds = 0;
+    queueSeek(seconds * 1000);
+    syncSeekUiState();
   }
 
   // ---------------------------------------------------------------------------
@@ -584,6 +737,7 @@
       links: el.prefLinks.checked,
       instrumentalText: el.prefInstrumental.value,
       lyricDelayMs: delay,
+      statusDisplay: selectedStatusDisplay(),
     };
 
     setButtonBusy(button, true, 'Saving…');
@@ -616,6 +770,9 @@
   });
   el.testPresence.addEventListener('click', handleTestPresence);
   el.reconnectDiscord.addEventListener('click', handleReconnectDiscord);
+
+  el.seekSlider.addEventListener('input', handleSeekInput);
+  el.seekSlider.addEventListener('change', handleSeekChange);
 
   el.preferencesForm.addEventListener('submit', handlePreferencesSubmit);
   el.preferencesForm.addEventListener('input', function (event) {

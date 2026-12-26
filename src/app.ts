@@ -151,6 +151,7 @@ export class LiltApp {
         updateConfig: (input) => this.updateConfig(input),
         reconnectDiscord: () => this.reconnectDiscord(),
         testPresence: () => this.testPresence(),
+        seekPlayback: (input) => this.seekPlayback(input),
       },
       { port: options.port ?? resolveDashboardPort(), log: this.log, assets: options.assets },
     );
@@ -241,6 +242,46 @@ export class LiltApp {
       throw new UserError('Add and save your Discord Application ID first.');
     }
     this.testUntilEpoch = this.nowEpoch() + TEST_PRESENCE_MS;
+    this.tick();
+  }
+
+  private async seekPlayback(input: unknown): Promise<void> {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new UserError('Send the seek position as a JSON object.');
+    }
+    const position = (input as Record<string, unknown>).positionMs;
+    if (typeof position !== 'number' || !Number.isFinite(position)) {
+      throw new UserError('Seek position must be a number of milliseconds.');
+    }
+
+    const snapshot = this.playback;
+    if (!snapshot) throw new UserError('Nothing is playing in Spotify right now.');
+    const durationMs = snapshot.track.durationMs;
+    if (!(durationMs > 0)) throw new UserError('This track has no known length to seek within.');
+
+    const targetMs = Math.round(position);
+    if (targetMs < 0 || targetMs > durationMs) {
+      throw new UserError('Seek position must be inside the song.');
+    }
+
+    const key = trackKey(snapshot.track);
+    try {
+      await this.player.seek(targetMs);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log.warn(`Seek failed: ${detail}`);
+      const message = /^(Spotify|Could not|Lilt)/.test(detail)
+        ? detail
+        : `Could not seek in Spotify: ${detail}`;
+      throw new UserError(message);
+    }
+
+    // Move the local clock straight away so the lyric and Discord progress bar
+    // follow the jump without waiting for the next SMTC sample.
+    if (this.playback && trackKey(this.playback.track) === key) {
+      this.playback = { ...this.playback, progressMs: targetMs, measuredAt: this.nowMono() };
+    }
+    this.log.info(`Seeked to ${(targetMs / 1000).toFixed(1)}s.`);
     this.tick();
   }
 
@@ -475,7 +516,7 @@ export class LiltApp {
     if (!this.config.discordClientId) return { kind: 'set', value: null };
 
     if (nowEpoch < this.testUntilEpoch) {
-      return { kind: 'set', value: buildTestActivity() };
+      return { kind: 'set', value: buildTestActivity(this.config.statusDisplay) };
     }
 
     const snapshot = this.playback;
@@ -522,6 +563,7 @@ export class LiltApp {
       listenButton: this.config.listenButton,
       links: this.config.links,
       instrumentalText: this.config.instrumentalText,
+      statusDisplay: this.config.statusDisplay,
     });
     return { kind: 'set', value: activity };
   }

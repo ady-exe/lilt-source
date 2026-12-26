@@ -3,10 +3,13 @@ import type { Log } from '../log.ts';
 import type { PlayerUpdate, SpotifyStatus } from '../types.ts';
 import {
   parseSmtcLine,
+  parseSmtcSeekLine,
   SMTC_POLL_MS,
   smtcHelperScript,
+  smtcSeekScript,
   updateFromSample,
   type SmtcSample,
+  type SmtcSeekResult,
 } from './smtc.ts';
 
 export interface PlaybackSourceHandlers {
@@ -20,6 +23,8 @@ export interface PlaybackSourceHandlers {
 export interface PlaybackSource {
   start(handlers: PlaybackSourceHandlers): void;
   stop(): void;
+  /** Ask the player to jump to a position in the current track. */
+  seek(positionMs: number): Promise<void>;
 }
 
 type SpawnProcess = (
@@ -33,23 +38,35 @@ export interface SmtcProcessOptions {
   pollMs?: number;
   /** How long to wait before starting the helper again after it stops. */
   restartDelayMs?: number;
+  /** How long a one-shot seek may take before it is abandoned. */
+  seekTimeoutMs?: number;
   log?: Log;
   spawnImpl?: SpawnProcess;
 }
 
 /**
- * Command line for the PowerShell helper. The script is passed base64-encoded
+ * Command line for a PowerShell script. The script is passed base64-encoded
  * (UTF-16LE, as -EncodedCommand expects) so no temporary file is needed.
  */
-export function smtcCommand(
-  pollMs: number = SMTC_POLL_MS,
-  parentPid: number = process.pid,
-): { command: string; args: string[] } {
-  const encoded = Buffer.from(smtcHelperScript(pollMs, parentPid), 'utf16le').toString('base64');
+function encodedPowerShellCommand(script: string): { command: string; args: string[] } {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
   return {
     command: 'powershell.exe',
     args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
   };
+}
+
+/** Command line for the long-running PowerShell SMTC sampling helper. */
+export function smtcCommand(
+  pollMs: number = SMTC_POLL_MS,
+  parentPid: number = process.pid,
+): { command: string; args: string[] } {
+  return encodedPowerShellCommand(smtcHelperScript(pollMs, parentPid));
+}
+
+/** Command line for the one-shot PowerShell SMTC seek helper. */
+export function smtcSeekCommand(positionMs: number): { command: string; args: string[] } {
+  return encodedPowerShellCommand(smtcSeekScript(positionMs));
 }
 
 const HELPER_STOPPED_MESSAGE = 'Windows media lookup stopped. Restarting…';
@@ -61,6 +78,7 @@ const HELPER_STOPPED_MESSAGE = 'Windows media lookup stopped. Restarting…';
 export class SmtcProcess implements PlaybackSource {
   private readonly pollMs: number;
   private readonly restartDelayMs: number;
+  private readonly seekTimeoutMs: number;
   private readonly log: Log | null;
   private readonly spawnImpl: SpawnProcess;
 
@@ -69,10 +87,12 @@ export class SmtcProcess implements PlaybackSource {
   private generation = 0;
   private child: ChildProcess | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
+  private readonly activeSeeks = new Map<ChildProcess, (message: string) => void>();
 
   constructor(options: SmtcProcessOptions = {}) {
     this.pollMs = options.pollMs ?? SMTC_POLL_MS;
     this.restartDelayMs = options.restartDelayMs ?? 1500;
+    this.seekTimeoutMs = options.seekTimeoutMs ?? 10_000;
     this.log = options.log ?? null;
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => spawn(command, args, spawnOptions));
   }
@@ -104,6 +124,87 @@ export class SmtcProcess implements PlaybackSource {
         // The helper is already gone.
       }
     }
+    for (const [seekChild, cancel] of [...this.activeSeeks]) {
+      cancel('Lilt stopped before the song could move.');
+      seekChild.removeAllListeners();
+      seekChild.stdout?.removeAllListeners();
+      seekChild.stderr?.removeAllListeners();
+      try {
+        seekChild.kill();
+      } catch {
+        // The seek helper is already gone.
+      }
+    }
+    this.activeSeeks.clear();
+  }
+
+  /**
+   * Jump to a position in the current track with a one-shot PowerShell
+   * helper. Each call is independent of the sampling helper, so seeking works
+   * even while the polling loop is between samples.
+   */
+  seek(positionMs: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const { command, args } = smtcSeekCommand(positionMs);
+      let child: ChildProcess;
+      try {
+        child = this.spawnImpl(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        this.log?.warn(`Could not start the Windows seek helper: ${detail}`);
+        reject(new Error('Could not reach Spotify to change the song position.'));
+        return;
+      }
+
+      let stdout = '';
+      let settled = false;
+      let timer: NodeJS.Timeout | null = null;
+
+      const finish = (result: SmtcSeekResult | null, failure = 'Spotify could not change the song position.'): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        this.activeSeeks.delete(child);
+        if (result?.ok) resolve();
+        else reject(new Error(result ? result.error : failure));
+      };
+
+      this.activeSeeks.set(child, (message) => finish(null, message));
+
+      timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // The helper is already gone.
+        }
+        finish(null, 'Spotify took too long to change the song position.');
+      }, this.seekTimeoutMs);
+      timer.unref?.();
+
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      // PowerShell progress noise arrives on stderr; only the JSON line matters.
+      child.stderr?.resume();
+      child.on('error', (error: Error) => {
+        this.log?.warn(`Windows seek helper failed: ${error.message}`);
+        finish(null, 'Could not reach Spotify to change the song position.');
+      });
+      child.on('close', (code: number | null) => {
+        let parsed: SmtcSeekResult | null = null;
+        for (const line of stdout.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const candidate = parseSmtcSeekLine(trimmed);
+          if (candidate) parsed = candidate;
+        }
+        if (!parsed && code !== 0) {
+          this.log?.warn(`Windows seek helper exited with code ${code ?? 'unknown'}.`);
+        }
+        finish(parsed);
+      });
+    });
   }
 
   private launch(): void {
@@ -210,6 +311,11 @@ export class LocalPlayer {
     if (!this.started) return;
     this.started = false;
     this.source.stop();
+  }
+
+  /** Ask the playback source to jump to a new position in the current track. */
+  seek(positionMs: number): Promise<void> {
+    return this.source.seek(positionMs);
   }
 
   private handleSample(sample: SmtcSample, receivedAtMono: number): void {

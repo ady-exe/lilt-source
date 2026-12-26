@@ -18,6 +18,7 @@ export interface DashboardBackend {
   updateConfig(input: unknown): void;
   reconnectDiscord(): void;
   testPresence(): void;
+  seekPlayback(input: unknown): void | Promise<void>;
 }
 
 export interface DashboardServerOptions {
@@ -32,7 +33,12 @@ const JSON_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-const POST_ENDPOINTS = new Set(['/api/config', '/api/discord/reconnect', '/api/presence/test']);
+const POST_ENDPOINTS = new Set([
+  '/api/config',
+  '/api/discord/reconnect',
+  '/api/presence/test',
+  '/api/playback/seek',
+]);
 
 const DASHBOARD_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
@@ -168,12 +174,14 @@ export class DashboardServer {
     try {
       switch (path) {
         case '/api/config': {
-          const contentType = (request.headers['content-type'] ?? '').toLowerCase();
-          if (!contentType.includes('application/json')) {
-            throw new UserError('Send settings as JSON.');
-          }
-          const body = await this.readJsonBody(request);
+          const body = await this.readJsonRequest(request, 'Send settings as JSON.');
           this.backend.updateConfig(body);
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        }
+        case '/api/playback/seek': {
+          const body = await this.readJsonRequest(request, 'Send the seek position as JSON.');
+          await this.backend.seekPlayback(body);
           this.sendJson(response, 200, this.backend.getState());
           return;
         }
@@ -196,6 +204,12 @@ export class DashboardServer {
         this.sendJson(response, 500, { error: 'Something went wrong in Lilt. Check the log for details.' });
       }
     }
+  }
+
+  private async readJsonRequest(request: IncomingMessage, wrongTypeMessage: string): Promise<unknown> {
+    const contentType = (request.headers['content-type'] ?? '').toLowerCase();
+    if (!contentType.includes('application/json')) throw new UserError(wrongTypeMessage);
+    return this.readJsonBody(request);
   }
 
   private async readJsonBody(request: IncomingMessage): Promise<unknown> {

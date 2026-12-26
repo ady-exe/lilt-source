@@ -71,9 +71,13 @@
         </div>
 
         <div class="now-progress" id="now-progress" hidden>
-          <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+          <div class="seek" id="seek">
+            <div class="seek-track" aria-hidden="true"><div class="seek-fill" id="progress-fill"></div></div>
+            <input class="seek-slider" id="seek-slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Seek within song" aria-valuetext="0:00 of 0:00" title="Drag to seek in Spotify" disabled>
+          </div>
           <div class="progress-times">
             <span id="time-pos">0:00</span>
+            <span class="seek-caption" id="seek-caption">Drag to seek</span>
             <span id="time-dur">0:00</span>
           </div>
         </div>
@@ -122,10 +126,38 @@
           <div class="panel-head">
             <div>
               <h2>Preferences</h2>
-              <p>The little details of your status.</p>
+              <p>How your status looks and behaves on Discord.</p>
             </div>
             <span class="saved-flag" id="preferences-saved">Saved</span>
           </div>
+
+          <fieldset class="style-picker">
+            <legend>Discord status text</legend>
+            <p class="hint style-hint">What appears after “Listening to…” in your member list.</p>
+            <div class="style-options">
+              <label class="style-option">
+                <input type="radio" name="pref-status-display" value="details">
+                <span class="style-card">
+                  <span class="style-name">Song</span>
+                  <span class="style-example">Blinding Lights — The Weeknd</span>
+                </span>
+              </label>
+              <label class="style-option">
+                <input type="radio" name="pref-status-display" value="state">
+                <span class="style-card">
+                  <span class="style-name">Lyric</span>
+                  <span class="style-example">I've been on my own for long enough</span>
+                </span>
+              </label>
+              <label class="style-option">
+                <input type="radio" name="pref-status-display" value="name">
+                <span class="style-card">
+                  <span class="style-name">App name</span>
+                  <span class="style-example">Lilt</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
 
           <label class="toggle">
             <input type="checkbox" id="pref-paused">
@@ -164,7 +196,7 @@
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">1.2.2</span></span>
+      <span>Lilt <span id="version">1.3.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

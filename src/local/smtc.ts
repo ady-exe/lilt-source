@@ -4,9 +4,10 @@ import type { PlayerUpdate, Track } from '../types.ts';
 /** How often the PowerShell helper reads the Windows media session. */
 export const SMTC_POLL_MS = 250;
 
-/** Sentinels replaced with real values when the helper script is built. */
+/** Sentinels replaced with real values when the helper scripts are built. */
 const POLL_SENTINEL = '__POLL_MS__';
 const PARENT_SENTINEL = '__PARENT_PID__';
+const SEEK_SENTINEL = '__SEEK_MS__';
 
 export interface SmtcSample {
   /** False when the Spotify desktop app has no song or podcast loaded. */
@@ -271,4 +272,95 @@ export function smtcHelperScript(pollMs: number = SMTC_POLL_MS, parentPid: numbe
   return HELPER_SCRIPT
     .replace(POLL_SENTINEL, String(Math.max(50, Math.round(pollMs))))
     .replace(PARENT_SENTINEL, String(Math.max(0, Math.round(parentPid))));
+}
+
+export type SmtcSeekResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * Read the single JSON line printed by the one-shot seek helper. Returns null
+ * for anything that is not a seek result.
+ */
+export function parseSmtcSeekLine(line: string): SmtcSeekResult | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isRecord(raw)) return null;
+
+  if (raw.ok === true && raw.sought === true) return { ok: true };
+  if (raw.ok === true && raw.sought === false) {
+    return { ok: false, error: 'Spotify could not move to that point in the song.' };
+  }
+  if (raw.ok === false) {
+    return { ok: false, error: text(raw.error) || 'Could not seek in Spotify.' };
+  }
+  return null;
+}
+
+/**
+ * One-shot PowerShell helper that asks Spotify's Windows media session to jump
+ * to a playback position. SMTC takes the target in 100 ns ticks measured from
+ * the start of the session timeline, so the script adds the requested
+ * millisecond offset to the timeline's StartTime.
+ */
+const SEEK_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+
+function Send-SeekResult($value) {
+  [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress -Depth 4))
+  [Console]::Out.Flush()
+}
+
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' } | Select-Object -First 1)
+
+  function Await-Result($operation, $resultType) {
+    $task = $asTask.MakeGenericMethod($resultType).Invoke($null, @($operation))
+    $task.Wait(-1) | Out-Null
+    return $task.Result
+  }
+
+  $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
+  $manager = Await-Result ($managerType::RequestAsync()) $managerType
+  $session = $null
+  foreach ($candidate in $manager.GetSessions()) {
+    $appId = [string]$candidate.SourceAppUserModelId
+    if ($appId -and $appId.ToLowerInvariant().Contains('spotify')) { $session = $candidate; break }
+  }
+  if ($null -eq $session) {
+    Send-SeekResult @{ ok = $false; error = 'Spotify is not open in the desktop app.' }
+    exit 0
+  }
+
+  $playback = $session.GetPlaybackInfo()
+  if (-not $playback.Controls.IsPlaybackPositionEnabled) {
+    Send-SeekResult @{ ok = $false; error = 'Spotify cannot change the position of this track right now.' }
+    exit 0
+  }
+
+  $timeline = $session.GetTimelineProperties()
+  $durationMs = [math]::Max(0, $timeline.EndTime.TotalMilliseconds - $timeline.StartTime.TotalMilliseconds)
+  $requestMs = ${SEEK_SENTINEL}
+  if ($requestMs -lt 0) { $requestMs = 0 }
+  if ($durationMs -gt 0 -and $requestMs -gt $durationMs) { $requestMs = $durationMs }
+  $targetTicks = [int64]$timeline.StartTime.Ticks + [int64][math]::Round($requestMs * 10000)
+  $sought = Await-Result ($session.TryChangePlaybackPositionAsync($targetTicks)) ([System.Boolean])
+  if ($sought) {
+    Send-SeekResult @{ ok = $true; sought = $true }
+  } else {
+    Send-SeekResult @{ ok = $true; sought = $false }
+  }
+} catch {
+  Send-SeekResult @{ ok = $false; error = $_.Exception.Message }
+}
+`;
+
+export function smtcSeekScript(positionMs: number): string {
+  const safeMs = Number.isFinite(positionMs) ? Math.max(0, Math.round(positionMs)) : 0;
+  return SEEK_SCRIPT.replace(SEEK_SENTINEL, String(safeMs));
 }
