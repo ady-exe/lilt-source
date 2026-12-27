@@ -10,6 +10,8 @@ export interface PresencePublisherOptions {
   /** Discord accepts five activity updates per rolling window. */
   maxUpdates?: number;
   windowMs?: number;
+  /** Minimum gap between two sends; spreading five updates over 20 s is one every 4 s. */
+  minIntervalMs?: number;
   /** Re-send when the progress bar's start time drifts by more than this (a seek). */
   driftThresholdMs?: number;
   now?: () => number;
@@ -19,8 +21,9 @@ export interface PublisherStatus {
   sentInWindow: number;
   maxUpdates: number;
   windowMs: number;
+  minIntervalMs: number;
   lastSentAt: number | null;
-  /** When the next queued update is allowed, or null if nothing is waiting. */
+  /** When the next queued update is allowed, or null if it can go out now or nothing is waiting. */
   nextAllowedAt: number | null;
   pending: boolean;
   waitingForConnection: boolean;
@@ -28,22 +31,53 @@ export interface PublisherStatus {
 
 export const DEFAULT_MAX_UPDATES = 5;
 export const DEFAULT_WINDOW_MS = 20_100;
+export const DEFAULT_MIN_INTERVAL_MS = 4_000;
 const DEFAULT_DRIFT_THRESHOLD_MS = 1000;
 
 /**
+ * Earliest time at or after `nowEpochMs` when another send fits Discord's
+ * limits: at most `maxUpdates` in any rolling `windowMs`, and at least
+ * `minIntervalMs` after the previous send. Spreading updates out avoids the
+ * bursts that make Discord's client throttle or drop presence changes.
+ */
+export function earliestAllowedSendAt(
+  history: readonly number[],
+  nowEpochMs: number,
+  maxUpdates: number = DEFAULT_MAX_UPDATES,
+  windowMs: number = DEFAULT_WINDOW_MS,
+  minIntervalMs: number = DEFAULT_MIN_INTERVAL_MS,
+): number {
+  const past = history.filter((sent) => sent <= nowEpochMs).sort((a, b) => a - b);
+  let at = nowEpochMs;
+  for (;;) {
+    let next = at;
+    const last = past[past.length - 1];
+    if (last !== undefined && next - last < minIntervalMs) next = last + minIntervalMs;
+    const recent = past.filter((sent) => next - sent < windowMs);
+    if (recent.length >= maxUpdates) {
+      const freeing = recent[recent.length - maxUpdates];
+      if (freeing !== undefined) next = Math.max(next, freeing + windowMs);
+    }
+    if (next === at) return at;
+    at = next;
+  }
+}
+
+/**
  * Sends the newest desired presence to Discord while respecting its limit of
- * five updates per 20 seconds.
+ * five updates per 20 seconds and spacing sends at least four seconds apart.
  *
- * The lyric planner groups upcoming lines so a slot is normally free when the
- * next block starts. This class is the safety net: if a slot is open the newest
- * desired activity goes out at once, and if several changes still pass while
- * no slot is free they are skipped and the next slot sends whatever is current
- * *then* — never a stale backlog.
+ * The lyric planner groups upcoming lines and spreads them out so a slot is
+ * normally free when the next block starts. This class is the safety net: if
+ * a slot is open the newest desired activity goes out at once, and if several
+ * changes still pass while no slot is free they are skipped and the next slot
+ * sends whatever is current *then* — never a stale backlog.
  */
 export class PresencePublisher {
   private readonly sender: PresenceSender;
   private readonly maxUpdates: number;
   private readonly windowMs: number;
+  private readonly minIntervalMs: number;
   private readonly driftThresholdMs: number;
   private readonly now: () => number;
 
@@ -59,6 +93,7 @@ export class PresencePublisher {
     this.sender = options.sender;
     this.maxUpdates = options.maxUpdates ?? DEFAULT_MAX_UPDATES;
     this.windowMs = options.windowMs ?? DEFAULT_WINDOW_MS;
+    this.minIntervalMs = options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
     this.driftThresholdMs = options.driftThresholdMs ?? DEFAULT_DRIFT_THRESHOLD_MS;
     this.now = options.now ?? Date.now;
   }
@@ -100,18 +135,38 @@ export class PresencePublisher {
     return this.sentAt.filter((sent) => now - sent < this.windowMs);
   }
 
+  /** Clear the activity immediately on shutdown, bypassing queued timers. */
+  clearImmediately(): void {
+    this.stop();
+    this.desired = null;
+    const now = this.now();
+    if (this.sender.sendActivity(null)) {
+      this.sentAt.push(now);
+      this.lastSentAt = now;
+      this.lastSignature = null;
+      this.lastStartEpochMs = null;
+    }
+  }
+
   getStatus(): PublisherStatus {
     const now = this.now();
     const recent = this.sentAt.filter((sent) => now - sent < this.windowMs);
     const due = this.connected && this.isDue(now);
-    const nextSlot = recent.length >= this.maxUpdates ? (recent[0] ?? now) + this.windowMs : null;
+    const allowedAt = earliestAllowedSendAt(
+      recent,
+      now,
+      this.maxUpdates,
+      this.windowMs,
+      this.minIntervalMs,
+    );
     return {
       sentInWindow: recent.length,
       maxUpdates: this.maxUpdates,
       windowMs: this.windowMs,
+      minIntervalMs: this.minIntervalMs,
       lastSentAt: this.lastSentAt,
       // Only meaningful while the newest update is still waiting for a slot.
-      nextAllowedAt: due ? nextSlot : null,
+      nextAllowedAt: due && allowedAt > now ? allowedAt : null,
       pending: due || this.timer !== null,
       waitingForConnection: this.desired !== null && !this.connected,
     };
@@ -136,10 +191,24 @@ export class PresencePublisher {
     const now = this.now();
     this.sentAt = this.sentAt.filter((sent) => now - sent < this.windowMs);
 
-    if (!this.isDue(now)) return;
+    if (!this.isDue(now)) {
+      // The newest activity is already on Discord; nothing needs a slot.
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      return;
+    }
 
-    if (this.sentAt.length >= this.maxUpdates) {
-      this.schedule((this.sentAt[0] ?? now) + this.windowMs - now);
+    const allowedAt = earliestAllowedSendAt(
+      this.sentAt,
+      now,
+      this.maxUpdates,
+      this.windowMs,
+      this.minIntervalMs,
+    );
+    if (allowedAt > now) {
+      this.schedule(allowedAt - now);
       return;
     }
 
@@ -155,6 +224,10 @@ export class PresencePublisher {
   }
 
   private sendNow(now: number): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     const payload = this.desired ? this.desired.payload : null;
     const sent = this.sender.sendActivity(payload);
     if (!sent) return;

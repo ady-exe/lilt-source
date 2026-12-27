@@ -27,8 +27,6 @@ export const STATUS_DISPLAY_TYPE: Record<StatusDisplay, 0 | 1 | 2> = {
  * clipping them with an ellipsis. About this many characters fit on each.
  */
 export const CARD_LINE_TEXT = 34;
-/** A lyric that is too wide for one card line can use both. */
-export const MAX_LYRIC_TEXT = CARD_LINE_TEXT * 2;
 
 /** Artwork-only updates wait while this many sends are in Discord's window. */
 export const ARTWORK_DEFER_MIN_SENDS = 2;
@@ -66,7 +64,7 @@ export interface ActivityInput {
   isPlaying: boolean;
   positionMs: number;
   nowEpochMs: number;
-  /** The single lyric or status line shown as the activity's state. */
+  /** The current lyric or status line shown on the card. */
   line: string;
   listenButton: boolean;
   links: boolean;
@@ -116,62 +114,23 @@ function atLeastTwo(value: string, fallback: string): string {
   return Array.from(safe).length >= 2 ? safe : `${safe} `;
 }
 
-const BREAK_AFTER = new Set([',', ';', ':', '.', '!', '?', '…']);
-
-/**
- * Break lyric text that is wider than one Discord card line into two lines
- * that each fit. Spaces are preferred, and breaks after punctuation win when
- * they are nearly as balanced. Text that already fits returns null; anything
- * longer than both lines is cut with an ellipsis first.
- */
-export function splitCardLines(value: string, lineLength: number = CARD_LINE_TEXT): [string, string] | null {
-  const limit = Math.max(4, Math.floor(lineLength));
-  const characters = Array.from(truncate(tidy(value), limit * 2));
-  const length = characters.length;
-  if (length <= limit) return null;
-
-  // Space split: the space itself is dropped and each side must still be at
-  // least two characters for Discord.
-  let best: { index: number; cost: number } | null = null;
-  for (let index = 2; index <= length - 3; index++) {
-    if (characters[index] !== ' ') continue;
-    const topLength = index;
-    const bottomLength = length - index - 1;
-    if (topLength > limit || bottomLength > limit) continue;
-    const punctuation = BREAK_AFTER.has(characters[index - 1] ?? '');
-    const cost = Math.max(topLength, bottomLength) - (punctuation ? 2 : 0);
-    // On a tie, let the top line take the longer piece: "I've been on my own"
-    // over "for long enough" reads more naturally than the other way round.
-    if (!best || cost <= best.cost) best = { index, cost };
-  }
-
-  if (best) {
-    const top = characters.slice(0, best.index).join('').trimEnd();
-    const bottom = characters.slice(best.index + 1).join('').trimStart();
-    return [top, bottom];
-  }
-
-  // No usable space: split by character count without cutting a surrogate pair.
-  const index = Math.min(limit, Math.max(length - limit, Math.floor(length / 2)));
-  return [characters.slice(0, index).join('').trimEnd(), characters.slice(index).join('').trimStart()];
-}
-
 /**
  * Build the activity shown on Discord. The preference picks what leads the
  * card and the member list:
  *
  * - `song`: the card always reads `Title — Artist` on top and the current
  *   lyric (clipped to one card line) below. The album is the cover hover.
- * - `lyric` (default): a lyric that fits one card line reads on top with
- *   `Title — Artist` below; a longer lyric is split across both lines and
- *   `Title — Artist` moves to the cover hover. Member lists show the lyric.
+ * - `lyric` (default): the card always reads the current lyric (clipped to one
+ *   card line) on top and `Title — Artist` below. Member lists show the lyric.
  * - `app`: the same lyric-first card as `lyric`, but member lists show the
  *   Discord app name ("Listening to Lilt") instead of the lyric.
  *
- * Discord clips each card line with an ellipsis when it gets long, so the
- * layout for each preference is fixed: lines never swap places while a song
- * plays. The album cover is the large image, and when playing a progress bar
- * is attached from the current position.
+ * Discord gives each card line one line of text and clips it with an ellipsis
+ * when it gets long. The layout for each preference is fixed for the whole
+ * song: the title and lyric each keep their own line, so they never swap
+ * places when a long lyric plays. The album cover is the large image with the
+ * album as its hover text, and when playing a progress bar is attached from
+ * the current position.
  */
 export function buildActivity(input: ActivityInput): ActivityResult {
   const display = input.statusDisplay ?? DEFAULT_STATUS_DISPLAY;
@@ -180,39 +139,19 @@ export function buildActivity(input: ActivityInput): ActivityResult {
   const album = tidy(input.track.album);
   const link = /^https:\/\//.test(input.track.url) ? input.track.url : '';
   const label = truncate(`${title} — ${artist}`, MAX_TEXT);
-  const lyric = tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪';
+  const lyric = truncate(tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪', CARD_LINE_TEXT);
+  const hover = album || artist || label;
 
-  let details: string;
-  let state: string;
-  let hover: string;
+  const details = display === 'song' ? label : lyric;
+  const state = display === 'song' ? lyric : label;
 
-  if (display === 'song') {
-    details = label;
-    state = truncate(lyric, CARD_LINE_TEXT);
-    hover = album || artist || label;
-  } else if (Array.from(lyric).length <= CARD_LINE_TEXT) {
-    details = lyric;
-    state = label;
-    hover = album || artist || label;
-  } else {
-    const twoLines = splitCardLines(lyric);
-    if (twoLines) {
-      details = twoLines[0];
-      state = twoLines[1];
-    } else {
-      details = lyric;
-      state = label;
-    }
-    hover = label;
-  }
-
-  details = atLeastTwo(truncate(details, MAX_TEXT), 'Lilt');
-  state = atLeastTwo(truncate(state, MAX_TEXT), '♪ ♪');
+  const safeDetails = atLeastTwo(truncate(details, MAX_TEXT), 'Lilt');
+  const safeState = atLeastTwo(truncate(state, MAX_TEXT), '♪ ♪');
 
   const payload: ActivityPayload = {
     type: 2,
-    details,
-    state,
+    details: safeDetails,
+    state: safeState,
     status_display_type: STATUS_DISPLAY_TYPE[display],
   };
 

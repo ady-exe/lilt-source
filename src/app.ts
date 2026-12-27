@@ -23,6 +23,7 @@ import { DiscordIpc } from './presence/discord.ts';
 import { LyricGrouper } from './presence/planner.ts';
 import { PresencePublisher, type PublisherStatus } from './presence/publisher.ts';
 import { DashboardServer, type DashboardAssets } from './server/server.ts';
+import { SpotifyLinkService } from './spotifyLink.ts';
 import type { Store } from './store.ts';
 import { trackKey } from './track.ts';
 import type {
@@ -53,7 +54,7 @@ const PREVIEW_TRACK: Track = {
   album: 'After Hours',
   artworkUrl:
     'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/600x600bb.jpg',
-  url: `https://open.spotify.com/search/${encodeURIComponent('The Weeknd Blinding Lights')}`,
+  url: 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b',
   durationMs: 200_040,
   isLocal: false,
 };
@@ -123,6 +124,7 @@ export class LiltApp {
 
   private readonly player: LocalPlayer;
   private readonly artwork: ArtworkService;
+  private readonly spotifyLinks: SpotifyLinkService;
   private readonly lyrics: LyricsService;
   private readonly publisher: PresencePublisher;
   private readonly grouper = new LyricGrouper();
@@ -144,6 +146,8 @@ export class LiltApp {
   private artworkRetries = 0;
   private artworkRetryTimer: NodeJS.Timeout | null = null;
   private artworkLookupFailed = false;
+  private currentSpotifyLink: { key: string; url: string } | null = null;
+  private spotifyLinkSequence = 0;
   private testUntilEpoch = 0;
 
   /** The newest activity handed to the publisher, for detecting cosmetic edits. */
@@ -165,6 +169,12 @@ export class LiltApp {
     this.artwork = new ArtworkService(this.fetchImpl, 100, (track, error) =>
       this.onArtworkFailure(track, error),
     );
+    this.spotifyLinks = new SpotifyLinkService(this.fetchImpl, 100, (track, error) => {
+      const key = trackKey(track);
+      if (!this.playback || trackKey(this.playback.track) !== key) return;
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log.warn(`Spotify page lookup failed for ${track.artist} — ${track.title}: ${detail}`);
+    });
     this.publisher = new PresencePublisher({
       sender: {
         sendActivity: (activity) => this.discord?.sendActivity(activity) ?? false,
@@ -218,10 +228,9 @@ export class LiltApp {
     }
     this.player.stop();
     this.clearPlayback();
-    this.publisher.stop();
 
     // Leave Discord tidy: remove the activity before closing the pipe.
-    this.discord?.sendActivity(null);
+    this.publisher.clearImmediately();
     if (this.discord) {
       this.discord.removeAllListeners();
       this.discord.stop();
@@ -359,6 +368,7 @@ export class LiltApp {
       this.log.info(`Now playing: ${snapshot.track.artist} — ${snapshot.track.title}`);
       this.beginLyricsLookup(snapshot.track);
       this.beginArtworkLookup(snapshot.track);
+      this.beginSpotifyLinkLookup(snapshot.track);
     }
   }
 
@@ -411,6 +421,23 @@ export class LiltApp {
       if (track.kind === 'track') {
         this.log.info(`Cover art found for ${track.artist} — ${track.title}.`);
       }
+    });
+  }
+
+  private beginSpotifyLinkLookup(track: Track): void {
+    const key = trackKey(track);
+    const sequence = ++this.spotifyLinkSequence;
+    this.currentSpotifyLink = null;
+
+    void this.spotifyLinks.get(track).then((url) => {
+      if (sequence !== this.spotifyLinkSequence) return;
+      if (!this.playback || trackKey(this.playback.track) !== key) return;
+      if (!url) return;
+      this.currentSpotifyLink = { key, url };
+      if (track.kind === 'track') {
+        this.log.info(`Spotify page found for ${track.artist} — ${track.title}.`);
+      }
+      this.tick();
     });
   }
 
@@ -484,6 +511,8 @@ export class LiltApp {
   private clearTrackState(): void {
     this.clearLyricsState();
     this.clearArtworkState();
+    this.spotifyLinkSequence++;
+    this.currentSpotifyLink = null;
   }
 
   private clearPlayback(): void {
@@ -492,14 +521,19 @@ export class LiltApp {
     this.clearTrackState();
   }
 
-  /** The current track with cover art attached once the lookup has found it. */
+  /** The current track with cover art and its Spotify page attached once found. */
   private displayTrack(track: Track): Track {
     const key = trackKey(track);
     const artwork = this.currentArtwork;
-    if (artwork?.key === key && artwork.url && artwork.url !== track.artworkUrl) {
-      return { ...track, artworkUrl: artwork.url };
+    const link = this.currentSpotifyLink;
+    let shown = track;
+    if (artwork?.key === key && artwork.url && artwork.url !== shown.artworkUrl) {
+      shown = { ...shown, artworkUrl: artwork.url };
     }
-    return track;
+    if (link?.key === key && link.url && link.url !== shown.url) {
+      shown = { ...shown, url: link.url };
+    }
+    return shown;
   }
 
   // ---------------------------------------------------------------------------
@@ -604,8 +638,9 @@ export class LiltApp {
 
   /**
    * The lyric or status line to put in the activity. Synced lyrics may carry
-   * a whole block of upcoming lines, planned ahead so Discord's
-   * five-updates-per-20-seconds budget is never run dry in a fast passage.
+   * a whole block of upcoming lines, planned ahead so Discord's update budget
+   * (five per 20 seconds, at least four seconds apart) is never run dry in a
+   * fast passage.
    */
   private currentLine(
     lyrics: CurrentLyrics | null,

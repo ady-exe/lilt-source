@@ -1,6 +1,11 @@
 import type { LyricLine } from '../types.ts';
-import { MAX_LYRIC_TEXT, truncate } from './activity.ts';
-import { DEFAULT_MAX_UPDATES, DEFAULT_WINDOW_MS } from './publisher.ts';
+import { CARD_LINE_TEXT, truncate } from './activity.ts';
+import {
+  DEFAULT_MAX_UPDATES,
+  DEFAULT_MIN_INTERVAL_MS,
+  DEFAULT_WINDOW_MS,
+  earliestAllowedSendAt,
+} from './publisher.ts';
 
 /** One stretch of the lyric timeline with a single text on Discord. */
 export interface LyricUnit {
@@ -14,7 +19,10 @@ export interface LyricUnit {
 export interface PlanOptions {
   maxUpdates: number;
   windowMs: number;
+  minIntervalMs: number;
   maxText: number;
+  /** Lines grouped into one block start at most this far apart, in ms. */
+  maxSpanMs: number;
   /** How far ahead of the first planned update the grouper looks, in ms. */
   horizonMs: number;
   /** Safety caps for very dense lyric sheets. */
@@ -26,7 +34,9 @@ export interface PlanOptions {
 export const DEFAULT_PLAN_OPTIONS: PlanOptions = {
   maxUpdates: DEFAULT_MAX_UPDATES,
   windowMs: DEFAULT_WINDOW_MS,
-  maxText: MAX_LYRIC_TEXT,
+  minIntervalMs: DEFAULT_MIN_INTERVAL_MS,
+  maxText: CARD_LINE_TEXT,
+  maxSpanMs: DEFAULT_MIN_INTERVAL_MS,
   horizonMs: DEFAULT_WINDOW_MS + 5_000,
   maxUnits: 64,
   maxBlockUnits: 16,
@@ -130,17 +140,21 @@ export function earliestSendAt(
   nowEpochMs: number,
   maxUpdates: number = DEFAULT_MAX_UPDATES,
   windowMs: number = DEFAULT_WINDOW_MS,
+  minIntervalMs: number = DEFAULT_MIN_INTERVAL_MS,
 ): number {
-  const recent = history
-    .filter((sent) => sent <= nowEpochMs && nowEpochMs - sent < windowMs)
-    .sort((a, b) => a - b);
-  if (recent.length < maxUpdates) return nowEpochMs;
-  const freeing = recent[recent.length - maxUpdates];
-  return Math.max(nowEpochMs, (freeing ?? nowEpochMs) + windowMs);
+  return earliestAllowedSendAt(history, nowEpochMs, maxUpdates, windowMs, minIntervalMs);
 }
 
 /** Would Discord accept a send at `at` given the sends before it? */
-function canSend(sends: readonly number[], at: number, maxUpdates: number, windowMs: number): boolean {
+function canSend(
+  sends: readonly number[],
+  at: number,
+  maxUpdates: number,
+  windowMs: number,
+  minIntervalMs: number,
+): boolean {
+  const last = sends[sends.length - 1];
+  if (last !== undefined && at - last < minIntervalMs) return false;
   if (sends.length < maxUpdates) return true;
   const blocking = sends[sends.length - maxUpdates];
   return blocking === undefined || at - blocking >= windowMs;
@@ -224,16 +238,18 @@ function preferFallback(next: number, state: SearchState, current: FallbackChoic
 /**
  * Plan the next Discord lyric update.
  *
- * Discord accepts only a handful of updates per 20 seconds, while a fast verse
- * can have several lines per second. Showing one line at a time is always the
- * cheapest option, so the planner looks ahead over the next window and chooses
- * a partition of the upcoming lines into blocks such that every block boundary
- * falls on a free update slot. Lines inside a block share one status ("line a,
- * line b, …"), limited to the two short lines Discord's card can show (about
- * 34 characters each, 68 in total). The search minimises how early future
- * lines are revealed, which keeps slow songs line-by-line and packs lines only
- * where the update budget requires it. The first block of that plan is
- * returned; the caller re-plans once that block has played out.
+ * Discord accepts only a handful of updates per 20 seconds, spaced at least
+ * four seconds apart, while a fast verse can have several lines per second.
+ * Showing one line at a time is always the cheapest option, so the planner
+ * looks ahead over the next window and chooses a partition of the upcoming
+ * lines into blocks such that every block boundary falls on a free update
+ * slot. Lines inside a block share one status ("line a, line b, …"), limited
+ * to the one card line Discord can show (about 34 characters) and to lines
+ * that start within one update gap of each other, so a line is never shown
+ * far ahead of its time. The search minimises how early future lines are
+ * revealed, which keeps slow songs line-by-line and packs lines only where
+ * the update budget requires it. The first block of that plan is returned;
+ * the caller re-plans once that block has played out.
  */
 export function planLyricBlock(
   units: readonly LyricUnit[],
@@ -246,12 +262,22 @@ export function planLyricBlock(
   const firstUnit = units[0];
   if (!firstUnit) return null;
   const config: PlanOptions = { ...DEFAULT_PLAN_OPTIONS, ...options };
-  const { maxUpdates, windowMs, maxText, horizonMs, maxUnits, maxBlockUnits, beamWidth } = config;
+  const {
+    maxUpdates,
+    windowMs,
+    minIntervalMs,
+    maxText,
+    maxSpanMs,
+    horizonMs,
+    maxUnits,
+    maxBlockUnits,
+    beamWidth,
+  } = config;
 
-  // If the rate limit is full right now, the first send can only happen when a
-  // slot frees. While playing, by then playback has moved on, so plan from
-  // wherever the lyrics will be at that moment; a paused position stays put.
-  const sendAt = earliestSendAt(history, nowEpochMs, maxUpdates, windowMs);
+  // If Discord cannot take an update yet, the first send can only happen when
+  // the next slot opens. While playing, by then playback has moved on, so plan
+  // from wherever the lyrics will be at that moment; a paused position stays put.
+  const sendAt = earliestSendAt(history, nowEpochMs, maxUpdates, windowMs, minIntervalMs);
   const waitMs = playing ? Math.max(0, sendAt - nowEpochMs) : 0;
   const planPosMs = positionMs + waitMs;
   const firstIndex = findLyricUnitIndex(units, planPosMs);
@@ -282,6 +308,7 @@ export function planLyricBlock(
     for (let end = start; end < stop; end++) {
       const unit = units[firstIndex + end];
       if (!unit) break;
+      if (end > start && (offsets[end] ?? 0) - (offsets[start] ?? 0) > maxSpanMs) break;
       const part = truncate(unit.text, maxText);
       const candidate = text.length === 0 ? part : joinLyricText(text, part);
       if (Array.from(candidate).length > maxText) break;
@@ -326,7 +353,7 @@ export function planLyricBlock(
         }
 
         const nextAt = sendAt + (offsets[next] ?? 0);
-        if (canSend(sends, nextAt, maxUpdates, windowMs)) {
+        if (canSend(sends, nextAt, maxUpdates, windowMs, minIntervalMs)) {
           buckets[next]?.push(nextState);
         } else if (preferFallback(next, nextState, bestFallback)) {
           bestFallback = { next, state: nextState };

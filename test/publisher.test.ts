@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { mock, test, type TestContext } from 'node:test';
 import type { ActivityPayload, ActivityResult } from '../src/presence/activity.ts';
-import { PresencePublisher, type PresenceSender } from '../src/presence/publisher.ts';
+import {
+  DEFAULT_MIN_INTERVAL_MS,
+  DEFAULT_WINDOW_MS,
+  PresencePublisher,
+  earliestAllowedSendAt,
+  type PresenceSender,
+} from '../src/presence/publisher.ts';
 
 class FakeSender implements PresenceSender {
   sent: Array<ActivityPayload | null> = [];
@@ -30,7 +36,7 @@ function activity(tag: string, startEpochMs: number | null = null): ActivityResu
 
 function setup(
   t: TestContext,
-  options: { windowMs?: number; maxUpdates?: number; driftThresholdMs?: number } = {},
+  options: { windowMs?: number; maxUpdates?: number; minIntervalMs?: number; driftThresholdMs?: number } = {},
 ): { sender: FakeSender; clock: { now: number }; publisher: PresencePublisher } {
   mock.timers.enable({ apis: ['setTimeout'] });
   const sender = new FakeSender();
@@ -38,8 +44,11 @@ function setup(
   const publisher = new PresencePublisher({
     sender,
     now: () => clock.now,
+    // Window behaviour is tested on its own here; the four-second spacing
+    // tests below turn it on (or use the default).
     windowMs: options.windowMs ?? 1000,
     maxUpdates: options.maxUpdates ?? 5,
+    minIntervalMs: options.minIntervalMs ?? 0,
     driftThresholdMs: options.driftThresholdMs ?? 1000,
   });
   t.after(() => {
@@ -255,4 +264,165 @@ test('stop cancels a queued update', (t) => {
   publisher.stop();
   mock.timers.tick(5000);
   assert.equal(sender.sent.length, 5);
+});
+
+test('earliestAllowedSendAt honours both the four-second spacing and the rolling window', () => {
+  assert.equal(DEFAULT_MIN_INTERVAL_MS, 4000);
+  assert.equal(earliestAllowedSendAt([], 1000), 1000);
+  assert.equal(earliestAllowedSendAt([0], 1000), 4000, 'a recent send pushes the next one out');
+  assert.equal(earliestAllowedSendAt([0], 1000, 5, DEFAULT_WINDOW_MS, 0), 1000, 'spacing can be turned off');
+
+  // Five sends four seconds apart fill the 20.1 s window: the sixth waits for
+  // the oldest to expire rather than the four-second gap.
+  const history = [0, 4000, 8000, 12_000, 16_000];
+  assert.equal(earliestAllowedSendAt(history, 16_000), DEFAULT_WINDOW_MS);
+  assert.equal(earliestAllowedSendAt(history, 20_100), 20_100, 'the oldest send has just expired');
+  assert.equal(earliestAllowedSendAt(history, 19_000), DEFAULT_WINDOW_MS, 'the window, not the gap, is binding');
+});
+
+test('spaces updates at least four seconds apart by default', (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const sender = new FakeSender();
+  const clock = { now: 10_000 };
+  const publisher = new PresencePublisher({ sender, now: () => clock.now });
+  t.after(() => {
+    publisher.stop();
+    mock.timers.reset();
+  });
+  publisher.handleConnected();
+
+  publisher.setDesired(activity('a'));
+  assert.deepEqual(sender.tags, ['a']);
+
+  publisher.setDesired(activity('b'));
+  assert.deepEqual(sender.tags, ['a'], 'the next change waits for the four-second gap');
+  let status = publisher.getStatus();
+  assert.equal(status.minIntervalMs, DEFAULT_MIN_INTERVAL_MS);
+  assert.equal(status.pending, true);
+  assert.equal(status.nextAllowedAt, 14_000);
+  assert.equal(status.lastSentAt, 10_000);
+
+  clock.now = 13_999;
+  mock.timers.tick(3999);
+  assert.deepEqual(sender.tags, ['a']);
+
+  clock.now = 14_000;
+  mock.timers.tick(1);
+  assert.deepEqual(sender.tags, ['a', 'b']);
+
+  // While the gap is waiting the newest change wins; earlier ones are skipped.
+  publisher.setDesired(activity('c'));
+  publisher.setDesired(activity('d'));
+  clock.now = 18_000;
+  mock.timers.tick(4000);
+  assert.deepEqual(sender.tags, ['a', 'b', 'd']);
+  assert.deepEqual(publisher.getRecentSends(), [10_000, 14_000, 18_000]);
+  status = publisher.getStatus();
+  assert.equal(status.pending, false);
+  assert.equal(status.nextAllowedAt, null);
+});
+
+test('keeps five updates per window when the four-second gap is satisfied', (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const sender = new FakeSender();
+  const clock = { now: 0 };
+  const publisher = new PresencePublisher({ sender, now: () => clock.now });
+  t.after(() => {
+    publisher.stop();
+    mock.timers.reset();
+  });
+  publisher.handleConnected();
+
+  for (const [tag, at] of [
+    ['a', 0],
+    ['b', 4_000],
+    ['c', 8_000],
+    ['d', 12_000],
+    ['e', 16_000],
+  ] as const) {
+    clock.now = at;
+    publisher.setDesired(activity(tag));
+  }
+  assert.deepEqual(sender.tags, ['a', 'b', 'c', 'd', 'e']);
+
+  publisher.setDesired(activity('f'));
+  assert.equal(sender.sent.length, 5, 'the sixth update must wait for the window');
+  let status = publisher.getStatus();
+  assert.equal(status.pending, true);
+  assert.equal(status.nextAllowedAt, DEFAULT_WINDOW_MS, 'the earliest send expires before the four-second gap does');
+
+  clock.now = DEFAULT_WINDOW_MS - 1;
+  mock.timers.tick(4099);
+  assert.equal(sender.sent.length, 5);
+
+  clock.now = DEFAULT_WINDOW_MS;
+  mock.timers.tick(1);
+  assert.deepEqual(sender.tags, ['a', 'b', 'c', 'd', 'e', 'f']);
+
+  // The gap still applies after the window sent: the next send is four seconds after f.
+  publisher.setDesired(activity('g'));
+  status = publisher.getStatus();
+  assert.equal(status.nextAllowedAt, DEFAULT_WINDOW_MS + DEFAULT_MIN_INTERVAL_MS);
+});
+
+test('reconnect respects the four-second spacing too', (t) => {
+  const { sender, clock, publisher } = setup(t, { windowMs: DEFAULT_WINDOW_MS, minIntervalMs: 4000 });
+  publisher.handleConnected();
+  clock.now = 1000;
+  publisher.setDesired(activity('a'));
+  assert.deepEqual(sender.tags, ['a']);
+
+  clock.now = 2000;
+  publisher.handleDisconnected();
+  publisher.handleConnected();
+  assert.deepEqual(sender.tags, ['a'], 'the resend waits for the gap');
+  assert.equal(publisher.getStatus().nextAllowedAt, 5000);
+
+  clock.now = 4999;
+  mock.timers.tick(2999);
+  assert.deepEqual(sender.tags, ['a']);
+  clock.now = 5000;
+  mock.timers.tick(1);
+  assert.deepEqual(sender.tags, ['a', 'a']);
+});
+
+test('cancels a queued wait when the desired activity matches what was last sent', (t) => {
+  const { sender, clock, publisher } = setup(t, { minIntervalMs: 4000 });
+  publisher.handleConnected();
+  clock.now = 1000;
+  publisher.setDesired(activity('a'));
+  publisher.setDesired(activity('b'));
+  assert.equal(publisher.getStatus().pending, true);
+
+  clock.now = 1500;
+  publisher.setDesired(activity('a'));
+  assert.deepEqual(sender.tags, ['a']);
+  assert.equal(publisher.getStatus().pending, false, 'nothing is waiting any more');
+  assert.equal(publisher.getStatus().nextAllowedAt, null);
+
+  clock.now = 10_000;
+  mock.timers.tick(10_000);
+  assert.deepEqual(sender.tags, ['a'], 'the cancelled timer does not send later');
+});
+
+test('clearImmediately clears once, bypassing a queued wait and cancelling it', (t) => {
+  const { sender, clock, publisher } = setup(t, { windowMs: DEFAULT_WINDOW_MS, minIntervalMs: 4000 });
+  publisher.handleConnected();
+  clock.now = 1000;
+  publisher.setDesired(activity('a'));
+  publisher.setDesired(activity('b'));
+  assert.deepEqual(sender.tags, ['a']);
+  assert.equal(publisher.getStatus().pending, true);
+
+  clock.now = 2000;
+  publisher.clearImmediately();
+  assert.deepEqual(sender.tags, ['a', null], 'the clear goes out at once instead of waiting for b');
+  assert.equal(publisher.getStatus().pending, false);
+  assert.equal(publisher.getStatus().waitingForConnection, false);
+  assert.equal(publisher.getStatus().lastSentAt, 2000);
+  assert.deepEqual(publisher.getRecentSends(), [1000, 2000]);
+
+  clock.now = 10_000;
+  mock.timers.tick(10_000);
+  assert.deepEqual(sender.tags, ['a', null], 'the cancelled update never fires after the clear');
 });

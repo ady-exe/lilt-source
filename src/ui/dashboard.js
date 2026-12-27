@@ -349,7 +349,7 @@
   var STATUS_NOTE = {
     song: 'Song leads: the song stays on top and the lyric is clipped to one line below. Member lists show “Listening to Song — Artist”.',
     lyric:
-      'Lyric leads: a short lyric sits above the song, and a longer lyric uses both lines with the song on the cover hover. Member lists show the lyric’s first line.',
+      'Lyric leads: the lyric stays on top and is clipped to one line, with the song below and the album on the cover hover. Member lists show the lyric.',
     app: 'Member lists show your Discord app’s name. The card stays lyric-first, the same as Lyric.',
   };
 

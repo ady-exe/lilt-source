@@ -195,6 +195,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(initial.absence, null);
   assert.equal(initial.presence.maxUpdates, 5);
   assert.equal(initial.presence.windowMs, 20_100);
+  assert.equal(initial.presence.minIntervalMs, 4000);
   assert.equal(initial.presence.pending, false);
   assert.equal(initial.presence.artworkDeferred, false);
   assert.equal('redirectUri' in initial, false);
@@ -204,11 +205,12 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(idlePreviews.song.example, true);
   assert.equal(idlePreviews.lyric.example, true);
   assert.equal(idlePreviews.app.example, true);
+  const clippedPreviewLine = "I've been on my own for long enou…";
   assert.equal(idlePreviews.song.details, 'Blinding Lights — The Weeknd');
-  assert.ok(idlePreviews.song.state.endsWith('…'), 'song mode clips the sample lyric to one card line');
-  assert.equal(idlePreviews.lyric.details, "I've been on my own");
-  assert.equal(idlePreviews.lyric.state, 'for long enough');
-  assert.equal(idlePreviews.lyric.statusLine, "I've been on my own");
+  assert.equal(idlePreviews.song.state, clippedPreviewLine, 'song mode clips the sample lyric to one card line');
+  assert.equal(idlePreviews.lyric.details, clippedPreviewLine, 'lyric mode clips the same line on top');
+  assert.equal(idlePreviews.lyric.state, 'Blinding Lights — The Weeknd');
+  assert.equal(idlePreviews.lyric.statusLine, clippedPreviewLine);
   assert.equal(idlePreviews.app.details, idlePreviews.lyric.details, 'app mode shares the lyric-first card');
   assert.equal(idlePreviews.app.state, idlePreviews.lyric.state);
   assert.equal(idlePreviews.app.statusLine, 'Lilt');
@@ -298,6 +300,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(
     live.nowPlaying?.track.url,
     `https://open.spotify.com/search/${encodeURIComponent('Test Artist Test Song')}`,
+    'without a Spotify match the search fallback stays in place',
   );
   assert.equal(live.nowPlaying?.isPlaying, true);
   assert.equal(live.nowPlaying?.durationMs, 200_000);
@@ -307,7 +310,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(live.nowPlaying?.lyrics.detail, 'Test Song — Test Artist');
   assert.equal(lyricRequests, 1);
   assert.equal(artworkRequests, 1);
-  assert.equal(deezerRequests, 1);
+  assert.equal(deezerRequests, 2, 'Deezer is asked once for cover art and once for the Spotify page');
 
   // The previews switch from the sample to the live track and its real art.
   const livePreviews = live.discordPreviews;
@@ -365,7 +368,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal((await getState()).nowPlaying?.lyrics.line, 'First sung line');
   assert.equal(lyricRequests, 1);
   assert.equal(artworkRequests, 1);
-  assert.equal(deezerRequests, 1);
+  assert.equal(deezerRequests, 2);
 
   // --- Seeking ---------------------------------------------------------------
   for (const bad of [-1, 200_001, 999_999]) {
@@ -507,27 +510,30 @@ test('LiltApp retries a failed cover art lookup and attaches the art when it rec
   const tmp = makeTempDir('app-art-retry');
   t.after(tmp.cleanup);
 
-  let artworkCalls = 0;
+  let deezerCalls = 0;
+  let itunesCalls = 0;
   let up = false;
   const { fetchImpl } = makeFetchSpy((url) => {
     if (url.origin === 'https://lrclib.net' && url.pathname === '/api/get') {
       return new Response(null, { status: 404 });
     }
     if (url.origin === 'https://lrclib.net') return jsonResponse([]);
-    if (url.origin === 'https://api.deezer.com' || url.origin === 'https://itunes.apple.com') {
-      artworkCalls++;
+    if (url.origin === 'https://api.deezer.com') {
+      deezerCalls++;
       if (!up) return jsonResponse({}, 503);
-      if (url.origin === 'https://api.deezer.com') {
-        return jsonResponse({
-          data: [
-            {
-              title: 'Test Song',
-              artist: { name: 'Test Artist' },
-              album: { cover_xl: 'https://cdn.test/cover.jpg' },
-            },
-          ],
-        });
-      }
+      return jsonResponse({
+        data: [
+          {
+            title: 'Test Song',
+            artist: { name: 'Test Artist' },
+            album: { cover_xl: 'https://cdn.test/cover.jpg' },
+          },
+        ],
+      });
+    }
+    if (url.origin === 'https://itunes.apple.com') {
+      itunesCalls++;
+      if (!up) return jsonResponse({}, 503);
       return jsonResponse({ results: [] });
     }
     throw new Error(`Unexpected request: ${url.href}`);
@@ -544,7 +550,7 @@ test('LiltApp retries a failed cover art lookup and attaches the art when it rec
   source.emit();
   await waitFor(async () => {
     const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
-    return state.nowPlaying?.track.artworkUrl === '' && artworkCalls === 2;
+    return state.nowPlaying?.track.artworkUrl === '' && deezerCalls === 2 && itunesCalls === 1;
   }, 'initial artwork failure handled');
 
   up = true;
@@ -557,5 +563,66 @@ test('LiltApp retries a failed cover art lookup and attaches the art when it rec
     8000,
     50,
   );
-  assert.equal(artworkCalls, 3, 'the retry succeeded on the first provider');
+  const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
+  assert.equal(deezerCalls, 3, 'the retry succeeded on the first provider');
+  assert.equal(itunesCalls, 1, 'the iTunes fallback was not needed on the retry');
+  assert.equal(
+    state.nowPlaying?.track.url,
+    `https://open.spotify.com/search/${encodeURIComponent('Test Artist Test Song')}`,
+    'the failed Spotify page lookup leaves the search link in place',
+  );
+});
+
+test('LiltApp puts the actual Spotify track page on the activity and dashboard when it resolves', async (t: TestContext) => {
+  const tmp = makeTempDir('app-track-link');
+  t.after(tmp.cleanup);
+
+  const resolvedUrl = 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b';
+  let biniLinkCalls = 0;
+  const { fetchImpl } = makeFetchSpy((url) => {
+    if (url.origin === 'https://lrclib.net' && url.pathname === '/api/get') {
+      return new Response(null, { status: 404 });
+    }
+    if (url.origin === 'https://lrclib.net') return jsonResponse([]);
+    if (url.origin === 'https://api.deezer.com' && url.pathname === '/search') {
+      return jsonResponse({
+        data: [
+          {
+            id: 908604612,
+            title: 'Test Song',
+            artist: { name: 'Test Artist' },
+            album: { cover_xl: 'https://cdn.test/cover.jpg' },
+            isrc: 'USUG11904206',
+            duration: 200,
+          },
+        ],
+      });
+    }
+    if (url.origin === 'https://link.binimum.org' && url.pathname === '/api/v1/isrc/USUG11904206') {
+      biniLinkCalls++;
+      return jsonResponse({ isrc: 'USUG11904206', spotify: '0VjIjW4GlUZAMYd2vXMi3b' });
+    }
+    if (url.origin === 'https://itunes.apple.com') return jsonResponse({ results: [] });
+    throw new Error(`Unexpected request: ${url.href}`);
+  });
+
+  const store = new Store(tmp.dir);
+  const source = new FakePlaybackSource();
+  const app = new LiltApp({ store, log: silentLog, assets: ASSETS, port: 0, fetchImpl, playbackSource: source });
+  await app.start();
+  t.after(async () => {
+    await app.stop();
+  });
+
+  source.emit();
+  await waitFor(async () => {
+    const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
+    return state.nowPlaying?.track.url === resolvedUrl;
+  }, 'the resolved Spotify track page is attached');
+
+  const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
+  assert.equal(state.nowPlaying?.track.url, resolvedUrl);
+  assert.equal(biniLinkCalls, 1);
+  assert.equal(state.discordPreviews.lyric.button, true);
+  assert.equal(state.discordPreviews.song.button, true);
 });

@@ -108,7 +108,7 @@ function baseTitle(cleaned: string): string {
  * 1 = same base title after removing a version tag,
  * -1 = no match.
  */
-function titleMatchTier(candidateTitle: string, wantedTitle: string): number {
+export function titleMatchTier(candidateTitle: string, wantedTitle: string): number {
   const candidateExact = cleanTitle(candidateTitle);
   const wantedExact = cleanTitle(wantedTitle);
   if (titleMatchesRaw(candidateExact, wantedExact)) return 0;
@@ -120,7 +120,7 @@ function titleMatchTier(candidateTitle: string, wantedTitle: string): number {
 }
 
 /** "A & B" matches "A" or "B", but "A" must not match "Ariana". */
-function artistMatches(candidateRaw: string, wantedRaw: string): boolean {
+export function artistMatches(candidateRaw: string, wantedRaw: string): boolean {
   const candidate = normalize(candidateRaw);
   const wanted = normalize(wantedRaw);
   if (!candidate || !wanted) return false;

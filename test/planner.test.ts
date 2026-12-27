@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseLrc } from '../src/lyrics/lrc.ts';
-import { MAX_LYRIC_TEXT } from '../src/presence/activity.ts';
+import { CARD_LINE_TEXT } from '../src/presence/activity.ts';
 import {
   LyricGrouper,
   buildLyricUnits,
@@ -11,7 +11,11 @@ import {
   planLyricBlock,
   type LyricUnit,
 } from '../src/presence/planner.ts';
-import { DEFAULT_MAX_UPDATES, DEFAULT_WINDOW_MS } from '../src/presence/publisher.ts';
+import {
+  DEFAULT_MAX_UPDATES,
+  DEFAULT_MIN_INTERVAL_MS,
+  DEFAULT_WINDOW_MS,
+} from '../src/presence/publisher.ts';
 
 const EPOCH = 1_700_000_000_000;
 const INSTRUMENTAL = '♪ ♪';
@@ -37,12 +41,15 @@ interface SimulatedBlock {
   startIndex: number;
   endIndex: number;
   text: string;
+  /** Epoch ms when the publisher actually sends the block. */
   sendAt: number;
 }
 
 /**
- * Play a sheet through the planner the way the app does: at the first line of
- * every block plan the next block, and insist that the update slot is free.
+ * Play a sheet through the planner the way the app does: when playback
+ * reaches a line the current block does not cover, plan the next block and
+ * let the publisher hold it until the first slot Discord allows. Insists that
+ * every send fits both limits.
  */
 function play(
   units: readonly LyricUnit[],
@@ -57,19 +64,34 @@ function play(
     const unit = units[index];
     assert.ok(unit);
     const now = startEpoch + unit.startMs;
-    const history = [...initialHistory, ...sends].filter((sent) => now - sent < DEFAULT_WINDOW_MS);
+    const history = [...initialHistory, ...sends];
     const choice = planLyricBlock(units, unit.startMs, now, history);
     assert.ok(choice, `no plan at unit ${index}`);
-    assert.equal(choice.startIndex, index, `block should start at the current unit ${index}`);
-    assert.equal(choice.sendAtEpochMs, now, `the slot for unit ${index} should be free`);
-    assert.ok(choice.endIndex >= index, 'a block always covers at least its first unit');
-    assert.ok(choice.text.length > 0);
 
-    const inWindow = [...history, now].filter((sent) => now - sent < DEFAULT_WINDOW_MS).length;
+    const sendAt = earliestSendAt(history, now);
+    assert.equal(choice.sendAtEpochMs, sendAt, `planner and publisher agree on the slot at unit ${index}`);
+    assert.ok(choice.startIndex >= index, 'a plan never starts before the line being planned for');
+    assert.equal(
+      choice.startIndex,
+      findLyricUnitIndex(units, unit.startMs + (sendAt - now)),
+      `the plan starts from the line playing when the slot opens at unit ${index}`,
+    );
+    assert.ok(choice.endIndex >= choice.startIndex, 'a block always covers at least its first unit');
+    assert.ok(choice.text.length > 0);
+    assert.ok(Array.from(choice.text).length <= CARD_LINE_TEXT, `state too long: ${choice.text.length}`);
+
+    const previous = sends[sends.length - 1];
+    if (previous !== undefined) {
+      assert.ok(
+        sendAt - previous >= DEFAULT_MIN_INTERVAL_MS,
+        `updates at unit ${index} are only ${sendAt - previous} ms apart`,
+      );
+    }
+    const inWindow = [...sends, sendAt].filter((sent) => sendAt - sent < DEFAULT_WINDOW_MS).length;
     assert.ok(inWindow <= DEFAULT_MAX_UPDATES, `rate limit exceeded at unit ${index}: ${inWindow} sends queued`);
 
-    sends.push(now);
-    blocks.push({ startIndex: index, endIndex: choice.endIndex, text: choice.text, sendAt: now });
+    sends.push(sendAt);
+    blocks.push({ startIndex: choice.startIndex, endIndex: choice.endIndex, text: choice.text, sendAt });
     index = choice.endIndex + 1;
   }
 
@@ -143,15 +165,25 @@ test('joinLyricText separates lines like a sentence or a list', () => {
   assert.equal(joinLyricText('One,', 'two'), 'One, two');
 });
 
-test('earliestSendAt finds the first free slot in the rolling window', () => {
+test('earliestSendAt finds the first free slot in the rolling window and spaces sends out', () => {
   assert.equal(earliestSendAt([], EPOCH), EPOCH);
-  assert.equal(earliestSendAt([EPOCH - 1000, EPOCH - 2000, EPOCH - 3000, EPOCH - 4000], EPOCH), EPOCH);
+  assert.equal(earliestSendAt([EPOCH - DEFAULT_MIN_INTERVAL_MS], EPOCH), EPOCH, 'exactly four seconds apart is allowed');
+
+  // Even with room in the window, a recent send pushes the next one out to the
+  // four-second minimum; with no minimum this is simply the current time.
+  assert.equal(earliestSendAt([EPOCH - 1000], EPOCH), EPOCH + 3000);
+  assert.equal(earliestSendAt([EPOCH - 1000, EPOCH - 2000, EPOCH - 3000, EPOCH - 4000], EPOCH), EPOCH + 3000);
+  assert.equal(earliestSendAt([EPOCH - 1000], EPOCH, DEFAULT_MAX_UPDATES, DEFAULT_WINDOW_MS, 0), EPOCH);
 
   const full = [EPOCH - 5000, EPOCH - 4000, EPOCH - 3000, EPOCH - 2000, EPOCH - 1000];
   assert.equal(earliestSendAt(full, EPOCH), EPOCH - 5000 + DEFAULT_WINDOW_MS);
 
+  // The window binds before the spacing when the oldest send has to expire.
+  const fourInWindow = [EPOCH - 4000, EPOCH - 3000, EPOCH - 2000, EPOCH - 1000];
+  assert.equal(earliestSendAt(fourInWindow, EPOCH), EPOCH + 3000);
+
   // Sends older than the window do not count, and future timestamps are ignored.
-  assert.equal(earliestSendAt([...full.slice(1), EPOCH - 30_000], EPOCH), EPOCH);
+  assert.equal(earliestSendAt([...full.slice(1), EPOCH - 30_000], EPOCH), EPOCH + 3000);
   assert.equal(earliestSendAt([...full, EPOCH + 50_000], EPOCH), EPOCH - 5000 + DEFAULT_WINDOW_MS);
 
   // More than five sends (a past that broke the rule): wait for the sixth-newest to expire.
@@ -181,35 +213,37 @@ test('slow lyrics stay line by line', () => {
   assert.ok(blocks.every((block) => block.text === units[block.startIndex]?.text));
 });
 
-test('lines every three seconds stay single until the fifth send fills the window, then pack only what does not fit', () => {
-  // Sends at 0, 3, 6, 9 and 15 are all allowed. At 15 the window is full until
-  // 20.1s, so the line at 18 has to share the 15s update; 21s is free again.
-  const times = [0, 3000, 6000, 9000, 15_000, 18_000, 21_000, 30_000];
+test('lines every three seconds are grouped in pairs because updates must be four seconds apart', () => {
+  // A line every three seconds cannot each get its own update: the next send
+  // has to wait until four seconds after the previous one. Pairing two lines
+  // per card line covers the gap with no skipped lines.
+  const times = [0, 3000, 6000, 9000, 12_000, 15_000, 18_000, 21_000, 24_000, 27_000, 30_000];
   const units = buildLyricUnits(
     times.map((timeMs, index) => ({ timeMs, text: lineText(index) })),
     40_000,
     INSTRUMENTAL,
   );
 
-  const { blocks } = play(units);
+  const { blocks, sends } = play(units);
   assert.deepEqual(
     blocks.map((block) => [block.startIndex, block.endIndex]),
     [
-      [0, 0],
-      [1, 1],
-      [2, 2],
-      [3, 3],
+      [0, 1],
+      [2, 3],
       [4, 5],
-      [6, 6],
-      [7, 7],
+      [6, 7],
+      [8, 9],
+      [10, 10],
     ],
   );
-  assert.equal(blocks[4]?.text, `${lineText(4)}, ${lineText(5)}`);
+  assert.deepEqual(sends.map((sent) => sent - EPOCH), [0, 6000, 12_000, 18_000, 24_000, 30_000]);
+  assert.equal(blocks[0]?.text, `${lineText(0)}, ${lineText(1)}`);
 });
 
 test('a fast verse is packed so no update is ever left waiting for a slot', () => {
+  // Short four-character lines: six fit in one 34-code-point card line.
   for (const stepMs of [1000, 700, 2000]) {
-    const units = unitsFromLrc(everyLine(stepMs), 60_000);
+    const units = unitsFromLrc(everyLine(stepMs, 4), 60_000);
     const { blocks, sends } = play(units);
 
     assert.equal(sends.length, blocks.length);
@@ -219,20 +253,29 @@ test('a fast verse is packed so no update is ever left waiting for a slot', () =
     let next = 0;
     for (const block of blocks) {
       assert.equal(block.startIndex, next, 'blocks partition the whole sheet');
-      assert.equal(block.sendAt, EPOCH + (units[block.startIndex]?.startMs ?? 0));
-      assert.ok(Array.from(block.text).length <= MAX_LYRIC_TEXT, `state too long: ${block.text.length}`);
       assert.equal(block.text, joinUnits(units, block.startIndex, block.endIndex));
+      const dueAt = EPOCH + (units[block.startIndex]?.startMs ?? 0);
+      assert.ok(block.sendAt >= dueAt && block.sendAt - dueAt < 200, `block at ${dueAt - EPOCH}ms sent at ${block.sendAt - EPOCH}ms`);
       next = block.endIndex + 1;
     }
     assert.equal(next, units.length);
-
-    for (let index = 0; index < sends.length; index++) {
-      const sent = sends[index];
-      if (sent === undefined) continue;
-      const inWindow = sends.filter((other) => other <= sent && sent - other < DEFAULT_WINDOW_MS).length;
-      assert.ok(inWindow <= DEFAULT_MAX_UPDATES, `window at send ${index} holds ${inWindow} updates`);
-    }
   }
+});
+
+test('fast lines that cannot share the card line skip to the line playing at each slot', () => {
+  // 30-character lines cannot share the one 34-code-point card line, and one
+  // line per second is faster than the four-second minimum gap.
+  const units = buildLyricUnits(
+    Array.from({ length: 12 }, (_, index) => ({ timeMs: index * 1000, text: `Line ${index}`.padEnd(30, 'z') })),
+    15_000,
+    INSTRUMENTAL,
+  );
+  const { blocks, sends } = play(units);
+
+  assert.deepEqual(blocks.map((block) => block.startIndex), [0, 4, 8, 11]);
+  assert.deepEqual(blocks.map((block) => block.endIndex), [0, 4, 8, 11]);
+  assert.deepEqual(sends.map((sent) => sent - EPOCH), [0, 4000, 8000, 12_000]);
+  for (const block of blocks) assert.equal(block.text, units[block.startIndex]?.text);
 });
 
 function joinUnits(units: readonly LyricUnit[], start: number, end: number): string {
@@ -245,44 +288,60 @@ function joinUnits(units: readonly LyricUnit[], start: number, end: number): str
   return text;
 }
 
-test('fast lines respect the 68-character grouped state limit, counting code points', () => {
-  // Two 30-character lines join to 62 code points and fit both card lines.
-  // Three would be 92, so no block may hold more than two.
+test('an intro is never merged with a lyric from far ahead, even before a dense verse', () => {
+  // Eight seconds of instrumental followed by a line every second. Grouping
+  // the intro with the first line would cover the stall later, but lines in a
+  // block may only be four seconds apart, so the intro stays on its own.
+  const lines = Array.from({ length: 30 }, (_, index) => ({
+    timeMs: 8000 + index * 700,
+    text: `Line ${index}`,
+  }));
+  const units = buildLyricUnits(lines, 35_000, INSTRUMENTAL);
+  const { blocks } = play(units);
+
+  assert.equal(blocks[0]?.text, '♪ ♪');
+  assert.equal(blocks[0]?.startIndex, 0);
+  assert.equal(blocks[0]?.endIndex, 0);
+  assert.ok(blocks.slice(1).every((block) => block.sendAt - EPOCH >= 8000), 'the verse starts at 8 seconds');
+});
+
+test('grouped lines respect the one-line card limit, counting code points', () => {
+  // Two 15-character lines join to 32 code points and fit the one card line.
+  // Three would be 49, so no block may hold more than two.
   const ascii = buildLyricUnits(
-    Array.from({ length: 10 }, (_, index) => ({ timeMs: index * 2000, text: `${index}`.padEnd(30, 'a') })),
+    Array.from({ length: 10 }, (_, index) => ({ timeMs: index * 2000, text: `${index}`.padEnd(15, 'a') })),
     22_000,
     INSTRUMENTAL,
   );
   const { blocks: asciiBlocks } = play(ascii);
   assert.ok(
     asciiBlocks.some((block) => block.endIndex - block.startIndex === 1),
-    'two 30-character lines are grouped when the update budget needs it',
+    'two 15-character lines are grouped when the update budget needs it',
   );
   for (const block of asciiBlocks) {
-    assert.ok(Array.from(block.text).length <= MAX_LYRIC_TEXT);
-    assert.ok(block.endIndex - block.startIndex <= 1, 'three 30-character lines exceed 68 code points');
+    assert.ok(Array.from(block.text).length <= CARD_LINE_TEXT);
+    assert.ok(block.endIndex - block.startIndex <= 1, 'three 15-character lines exceed 34 code points');
   }
 
-  // Each emoji line is 30 code points but 59 UTF-16 units. Two of them are
-  // 62 code points and fit; a UTF-16 length check against 68 would reject them.
+  // Each emoji line is 15 code points but 29 UTF-16 units. Two of them are 32
+  // code points and fit; a UTF-16 length check against 34 would reject them.
   const emojiLines = Array.from({ length: 10 }, (_, index) => ({
     timeMs: index * 2000,
-    text: `${'😀'.repeat(29)}${String.fromCharCode(65 + index)}`,
+    text: `${'😀'.repeat(14)}${String.fromCharCode(65 + index)}`,
   }));
   const emoji = buildLyricUnits(emojiLines, 22_000, INSTRUMENTAL);
   const { blocks: emojiBlocks } = play(emoji);
   assert.ok(
     emojiBlocks.some((block) => block.endIndex - block.startIndex === 1),
-    'two 30-code-point emoji lines fit in one update',
+    'two 15-code-point emoji lines fit in one update',
   );
   assert.ok(
     emojiBlocks.every((block) => block.endIndex - block.startIndex <= 1),
-    'three emoji lines exceed 68 code points',
+    'three emoji lines exceed 34 code points',
   );
-  for (const block of emojiBlocks) assert.ok(Array.from(block.text).length <= MAX_LYRIC_TEXT);
+  for (const block of emojiBlocks) assert.ok(Array.from(block.text).length <= CARD_LINE_TEXT);
 
-  // 60-character lines are still shown whole, but two of them (122 code points)
-  // can no longer share one update the way they could at 128.
+  // 60-character lines are clipped to the card line and never share an update.
   const sixty = buildLyricUnits(
     Array.from({ length: 10 }, (_, index) => ({ timeMs: index * 2000, text: `${index}`.padEnd(60, 'b') })),
     22_000,
@@ -290,17 +349,18 @@ test('fast lines respect the 68-character grouped state limit, counting code poi
   );
   const single = planLyricBlock(sixty, 0, EPOCH, []);
   assert.ok(single);
-  assert.equal(single.endIndex, 0, 'two 60-character lines do not fit the 68-character limit');
-  assert.equal(Array.from(single.text).length, 60);
+  assert.equal(single.endIndex, 0, 'a long line fills the card line by itself');
+  assert.equal(Array.from(single.text).length, CARD_LINE_TEXT);
+  assert.ok(single.text.endsWith('…'));
 });
 
-test('a single overlong line is still shown, truncated to 68 characters', () => {
+test('a single overlong line is still shown, truncated to one card line', () => {
   const units = buildLyricUnits([{ timeMs: 0, text: 'L'.repeat(300) }], 5000, INSTRUMENTAL);
   const choice = planLyricBlock(units, 0, EPOCH, []);
   assert.ok(choice);
   assert.equal(choice.startIndex, 0);
   assert.equal(choice.endIndex, 0);
-  assert.equal(Array.from(choice.text).length, MAX_LYRIC_TEXT);
+  assert.equal(Array.from(choice.text).length, CARD_LINE_TEXT);
   assert.ok(choice.text.endsWith('…'));
 });
 
@@ -330,7 +390,7 @@ test('a full window shifts the plan to where playback will be when the slot open
 });
 
 test('the grouper keeps a block until it has played out, then plans the next one', () => {
-  const sources = parseLrc(everyLine(1000));
+  const sources = parseLrc(everyLine(1000, 4));
   const units = buildLyricUnits(sources, 60_000, INSTRUMENTAL);
   const grouper = new LyricGrouper();
   const firstChoice = planLyricBlock(units, 0, EPOCH, []);
@@ -391,7 +451,7 @@ test('a seek outside the current block plans a new one', () => {
 
   // Seeking past the block plans a fresh one at the new line.
   const jumpIndex = firstChoice.endIndex + 5;
-  const jumpHistory = [EPOCH + 30_000, EPOCH + 34_000, EPOCH + 36_000, EPOCH + 38_000];
+  const jumpHistory = [EPOCH + 26_000, EPOCH + 28_000, EPOCH + 30_000, EPOCH + 32_000];
   const jumped = grouper.textFor(
     lines,
     jumpIndex * 1000,
@@ -423,12 +483,12 @@ test('a seek outside the current block plans a new one', () => {
 });
 
 test('a changed instrumental text rebuilds the units and clears the cached block', () => {
-  const lines = [{ timeMs: 2000, text: 'First line' }, { timeMs: 3000, text: 'Second line' }];
+  const lines = [{ timeMs: 8000, text: 'First line' }, { timeMs: 16_000, text: 'Second line' }];
   const grouper = new LyricGrouper();
-  const before = grouper.textFor(lines, 0, 5000, '♪ ♪', EPOCH, []);
+  const before = grouper.textFor(lines, 0, 24_000, '♪ ♪', EPOCH, []);
   assert.equal(before, '♪ ♪');
 
-  const after = grouper.textFor(lines, 0, 5000, 'la la', EPOCH, []);
+  const after = grouper.textFor(lines, 0, 24_000, 'la la', EPOCH, []);
   assert.equal(after, 'la la');
 });
 
@@ -440,7 +500,7 @@ test('instrumental breaks and intros are ordinary units and long gaps reset the 
     '[00:11.00]',
     '[00:14.00]After the break',
     '[00:30.00]Much later',
-    '[00:31.00]Next',
+    '[00:35.00]Next',
   ].join('\n');
   const units = unitsFromLrc(source, 60_000);
   const { blocks } = play(units);
@@ -451,8 +511,8 @@ test('instrumental breaks and intros are ordinary units and long gaps reset the 
     blocks.every((block) => block.text.length > 0),
     'every block has text',
   );
-  // After the 16-second gap from 14s to 30s the budget is empty again, so the
-  // last lines are shown one at a time.
+  // After the long gap from 14s to 30s the budget is empty again, so the last
+  // lines are shown one at a time.
   const lastTwo = blocks.slice(-2);
   assert.deepEqual(
     lastTwo.map((block) => [block.startIndex, block.endIndex]),
