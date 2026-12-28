@@ -148,7 +148,7 @@ As you pick a **Discord status text** option, the preview beneath it shows how y
 - **Starting Lilt:** double-click `Lilt.exe`. The dashboard opens automatically; keep the console open (minimised is fine) and keep both the Discord and Spotify desktop apps running. **Ctrl+C** in the console or closing the window stops Lilt and removes your Discord activity.
 - **Start with Windows (optional):** press `Win+R`, type `shell:startup` and press Enter. In the folder that opens, right-click → **New → Shortcut**, browse to `Lilt.exe`, and finish the wizard. Lilt starts when you sign in and opens the dashboard (add `--no-open` to the shortcut's *Target* if you'd rather it didn't).
 - **Start without opening the browser:** run `Lilt.exe --no-open` and open the dashboard address yourself.
-- **Another port:** if port 43820 is taken by another program, start Lilt on a different port. If Lilt itself is already running, launching it again just opens the existing dashboard. In PowerShell:
+- **Another port:** if port 43820 is taken by another program, start Lilt on a different port. Lilt checks who owns the port first: if Lilt itself is already running it just opens the dashboard, but if another program is using the port it reports this in the console and closes. In PowerShell:
 
   ```powershell
   $env:LILT_PORT = "43920"; .\Lilt.exe
@@ -175,7 +175,7 @@ As you pick a **Discord status text** option, the preview beneath it shows how y
 | Lyrics are consistently early or late | Set a **Lyric delay** in Preferences (positive = later, negative = earlier) and save. |
 | Seeking shows a message and doesn't move | Spotify refused or the current item doesn't allow moving its position. Playback is left where it was; try again on a regular track. |
 | Status disappears when Spotify is paused, closed or playing an ad | Check **Show while paused** for pauses. Closing Spotify and ads deliberately clear the activity until music resumes. |
-| Port 43820 is already in use | If an existing Lilt is running, launch it again to open its dashboard. If another program owns the port, start Lilt on another port (see [Everyday use](#everyday-use)). |
+| Port 43820 is already in use | If an existing Lilt is running, Lilt just opens its dashboard. If another program owns the port, Lilt reports the problem in the console and closes; start it on another port (see [Everyday use](#everyday-use)). |
 | Windows warns about the app when downloading or starting it | Lilt isn't code-signed, so SmartScreen may warn. Check the SHA-256 hash if you like, then choose **More info → Run anyway**. |
 | Still stuck | Open `%APPDATA%\Lilt\lilt.log` — it's plain text and usually says what went wrong. Include the relevant lines when [opening an issue](https://github.com/ady-exe/lilt/issues). |
 
@@ -219,7 +219,7 @@ Ads clear your activity and the music brings it back. Local files appear like an
 
 **How do I upgrade from an older version?**
 
-Replace `Lilt.exe`. Your Discord Application ID and preferences are kept. Version 1.4.0 adds a live Discord status preview, makes **Lyric** the default status text with Song, Lyric and App name choosing the featured content, adds clickable links on both card lines, keeps the lyric and song on fixed card lines so they never swap places, spaces Discord updates at least four seconds apart, opens the song's actual Spotify page from the button and links when it can be resolved, and stops artwork-only updates from delaying lyrics; existing Song/Lyric/App choices carry over, and older `details`/`state`/`name` configs are migrated automatically. It keeps the free-Spotify, no-login setup from 1.1.0, automatic fast-lyric grouping from 1.2.0, improved cover-art lookup from 1.2.2 and dashboard seeking from 1.3.0. Coming from 1.0.0, Lilt ignores the old Spotify Client ID and automatically deletes the old Spotify sign-in file (`secrets.json`).
+Replace `Lilt.exe`. Your Discord Application ID and preferences are kept. Version 1.4.1 sends full lyrics up to Discord's 128-character field limit instead of shortening them early, removes the album hover text from cover art, and checks a busy port before reusing the dashboard: a second Lilt just opens its dashboard, while another program using the port is reported in the console with `LILT_PORT` guidance. It keeps everything from 1.4.0: a live Discord status preview, **Lyric** as the default status text with Song, Lyric and App name choosing the featured content, clickable links on both card lines, fixed card lines that never swap, updates spaced at least four seconds apart, actual Spotify track pages from the button and links, and artwork-only updates that never delay lyrics; existing Song/Lyric/App choices carry over, and older `details`/`state`/`name` configs are migrated automatically. It keeps the free-Spotify, no-login setup from 1.1.0, automatic fast-lyric grouping from 1.2.0, improved cover-art lookup from 1.2.2 and dashboard seeking from 1.3.0. Coming from 1.0.0, Lilt ignores the old Spotify Client ID and automatically deletes the old Spotify sign-in file (`secrets.json`).
 
 **How do I uninstall everything?**
 
