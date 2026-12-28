@@ -97,6 +97,9 @@
     clearLogs: byId('clear-logs'),
     resetEverything: byId('reset-everything'),
     resetHint: byId('reset-hint'),
+    // Tabs
+    tabs: document.querySelectorAll('.tab'),
+    tabPanels: document.querySelectorAll('.tab-panel'),
   };
 
   var state = null;
@@ -1458,6 +1461,84 @@
         button.textContent = spec.idle;
       });
   }
+
+  // ---------------------------------------------------------------------------
+  // Tabs
+  // ---------------------------------------------------------------------------
+
+  var tabNames = [];
+  for (var tabIndex = 0; tabIndex < el.tabs.length; tabIndex++) {
+    if (el.tabs[tabIndex].dataset.tab) tabNames.push(el.tabs[tabIndex].dataset.tab);
+  }
+
+  function selectTab(name, options) {
+    var wanted = tabNames.indexOf(name) === -1 ? 'now' : name;
+    var focus = Boolean(options && options.focus);
+    for (var i = 0; i < el.tabs.length; i++) {
+      var tab = el.tabs[i];
+      var selected = tab.dataset.tab === wanted;
+      tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && focus) tab.focus();
+    }
+    for (var p = 0; p < el.tabPanels.length; p++) {
+      var panel = el.tabPanels[p];
+      panel.hidden = panel.dataset.panel !== wanted;
+    }
+    if (!options || options.updateHash !== false) {
+      try {
+        var target = wanted === 'now' ? location.pathname + location.search : '#' + wanted;
+        if (location.pathname + location.search + location.hash !== target) {
+          history.replaceState(null, '', target);
+        }
+      } catch (error) {
+        // History can be unavailable in locked-down browsers; tabs still work.
+      }
+    }
+    if (!options || options.scroll !== false) window.scrollTo(0, 0);
+  }
+
+  function handleTabClick(event) {
+    selectTab(event.currentTarget.dataset.tab || 'now');
+  }
+
+  function handleTabKeydown(event) {
+    var current = tabNames.indexOf(event.currentTarget.dataset.tab || 'now');
+    var next = -1;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % tabNames.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + tabNames.length) % tabNames.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabNames.length - 1;
+    if (next === -1) return;
+    event.preventDefault();
+    selectTab(tabNames[next], { focus: true });
+  }
+
+  for (var tab = 0; tab < el.tabs.length; tab++) {
+    el.tabs[tab].addEventListener('click', handleTabClick);
+    el.tabs[tab].addEventListener('keydown', handleTabKeydown);
+  }
+
+  (function () {
+    var initial = '';
+    try {
+      initial = location.hash.replace(/^#/, '');
+    } catch (error) {
+      initial = '';
+    }
+    selectTab(tabNames.indexOf(initial) === -1 ? 'now' : initial, { scroll: false, updateHash: false });
+  })();
+
+  // A hash typed into the address bar or followed from a link switches tabs too.
+  window.addEventListener('hashchange', function () {
+    var name = '';
+    try {
+      name = location.hash.replace(/^#/, '');
+    } catch (error) {
+      name = '';
+    }
+    selectTab(tabNames.indexOf(name) === -1 ? 'now' : name, { scroll: false, updateHash: false });
+  });
 
   // ---------------------------------------------------------------------------
   // Wiring

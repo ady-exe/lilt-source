@@ -40,7 +40,17 @@
       </div>
     </header>
 
-    <main class="layout">
+    <nav class="tabs-bar" aria-label="Dashboard sections">
+      <div class="tabs" role="tablist" aria-label="Dashboard sections">
+        <button type="button" class="tab" id="tab-now" role="tab" aria-selected="true" aria-controls="panel-now" data-tab="now">Now playing</button>
+        <button type="button" class="tab" id="tab-customize" role="tab" aria-selected="false" aria-controls="panel-customize" data-tab="customize" tabindex="-1">Customize</button>
+        <button type="button" class="tab" id="tab-statistics" role="tab" aria-selected="false" aria-controls="panel-statistics" data-tab="statistics" tabindex="-1">Statistics</button>
+        <button type="button" class="tab" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs" tabindex="-1">Logs</button>
+      </div>
+    </nav>
+
+    <main class="panels">
+      <div class="tab-panel tab-panel--now" id="panel-now" role="tabpanel" aria-labelledby="tab-now" data-panel="now">
       <section class="now" id="now" data-mode="idle" aria-label="Now playing preview">
         <div class="now-art-glow" id="now-glow" aria-hidden="true"></div>
 
@@ -87,8 +97,10 @@
           <span class="foot-note" id="presence-note">Not connected to Discord yet</span>
         </div>
       </section>
+      </div>
 
-      <section class="side" aria-label="Settings">
+      <div class="tab-panel" id="panel-customize" role="tabpanel" aria-labelledby="tab-customize" data-panel="customize" hidden>
+        <div class="customize-grid">
         <form class="panel" id="connections-form" autocomplete="off" novalidate>
           <div class="panel-head">
             <div>
@@ -258,8 +270,10 @@
             <button type="submit" class="btn btn-primary" id="save-preferences">Save preferences</button>
           </div>
         </form>
-      </section>
+        </div>
+      </div>
 
+      <div class="tab-panel" id="panel-statistics" role="tabpanel" aria-labelledby="tab-statistics" data-panel="statistics" hidden>
       <article class="panel stats-panel" aria-labelledby="stats-heading">
         <div class="panel-head">
           <div>
@@ -319,7 +333,10 @@
           <ul class="history-list" id="stats-history"></ul>
         </div>
       </article>
+      </div>
 
+      <div class="tab-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" data-panel="logs" hidden>
+        <div class="logs-grid">
       <article class="panel diag-panel" aria-labelledby="diag-heading">
         <div class="panel-head">
           <div>
@@ -336,35 +353,49 @@
           <ol class="log-list" id="diag-recent"></ol>
         </details>
 
-        <div class="data-box">
-          <h3>Local data</h3>
-          <dl class="path-list">
-            <div>
-              <dt>Folder</dt>
-              <dd><code id="data-dir"></code></dd>
+          </article>
+
+          <article class="panel data-panel" aria-labelledby="data-heading">
+            <div class="panel-head">
+              <div>
+                <h2 id="data-heading">Local data</h2>
+                <p>Where Lilt keeps everything. It stays on this PC, and updates keep this folder.</p>
+              </div>
             </div>
-            <div>
-              <dt>Log</dt>
-              <dd><code id="log-path"></code></dd>
+
+            <dl class="path-list">
+              <div>
+                <dt>Folder</dt>
+                <dd><code id="data-dir"></code></dd>
+              </div>
+              <div>
+                <dt>Log</dt>
+                <dd><code id="log-path"></code></dd>
+              </div>
+              <div>
+                <dt>Statistics</dt>
+                <dd><code id="stats-path"></code></dd>
+              </div>
+            </dl>
+            <p class="hint">Replacing Lilt.exe for an update never touches this folder, so settings and statistics carry over.</p>
+
+            <div class="data-actions">
+              <h3>Reset local data</h3>
+              <p class="hint">Choose what to clear. You'll be asked to click again to confirm.</p>
+              <div class="tool-buttons">
+                <button type="button" class="btn btn-small" id="reset-statistics">Clear statistics</button>
+                <button type="button" class="btn btn-small" id="clear-logs">Clear logs</button>
+                <button type="button" class="btn btn-small btn-danger" id="reset-everything">Reset everything…</button>
+              </div>
+              <p class="hint reset-hint" id="reset-hint">Clear statistics keeps your settings and logs. Clear logs keeps your settings and statistics. Reset everything returns every setting to its default and deletes plays and logs.</p>
             </div>
-            <div>
-              <dt>Statistics</dt>
-              <dd><code id="stats-path"></code></dd>
-            </div>
-          </dl>
-          <p class="hint">All three stay on this PC. Replacing Lilt.exe for an update keeps this folder, so settings and statistics carry over.</p>
-          <div class="tool-buttons">
-            <button type="button" class="btn btn-small" id="reset-statistics">Clear statistics</button>
-            <button type="button" class="btn btn-small" id="clear-logs">Clear logs</button>
-            <button type="button" class="btn btn-small btn-danger" id="reset-everything">Reset everything…</button>
-          </div>
-          <p class="hint reset-hint" id="reset-hint">Clear statistics keeps your settings and logs. Clear logs keeps your settings and statistics. Reset everything returns every setting to its default and deletes plays and logs.</p>
+          </article>
         </div>
-      </article>
+      </div>
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">1.5.0</span></span>
+      <span>Lilt <span id="version">1.6.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

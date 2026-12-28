@@ -10,6 +10,15 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
+Version **1.6.0** reorganises the dashboard into four tabs — **Now playing**,
+**Customize**, **Statistics** and **Logs** — so nothing is crammed onto one
+page. Customize puts Connections and Preferences side by side; Statistics
+gives the local listening counts the full width; Logs pairs the live
+Diagnostics checks and recent log lines with a separate Local data card for
+paths and reset controls. Tabs switch with a click or the arrow/Home/End keys,
+are kept in the URL hash (for example `#statistics`) so a reload stays put,
+and fall back to Now playing.
+
 Version **1.5.0** adds optional local **Listening statistics** and a live
 **Diagnostics** card to the dashboard, plus **Clear statistics**, **Clear logs**
 and **Reset everything** controls. Statistics live in `statistics.db` (SQLite
@@ -82,7 +91,7 @@ on the same PC with any Spotify account (free is fine).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 167 tests in 16 files, no network or real Discord/Spotify needed
+npm test           # 171 tests in 17 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt)
 ```
@@ -105,10 +114,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
    failed browser render reuse an existing `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.5.0`.
+   source repo, e.g. `git tag v1.6.0`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v1.5.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.6.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
@@ -439,12 +448,12 @@ megabytes.
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
-| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: now playing card with seek slider, connection and preference forms, separate activity card layout and member-list status text pickers with a live preview of all six combinations, Diagnostics card (checks, recent log, local paths, reset buttons), and the Listening statistics card (recording switch, tiles, top artists/songs, 7-day bars, recent history). |
+| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: tab bar (Now playing, Customize, Statistics, Logs) with hash + keyboard navigation; Now playing card with seek slider; Customize tab with Connections and Preferences (separate activity card layout and member-list status text pickers with a live preview of all six combinations); Statistics tab (recording switch, tiles, top artists/songs, 7-day bars, recent history); Logs tab with the Diagnostics card (checks, recent log) and a separate Local data card (paths, reset buttons). |
 | `assets/icon.svg` | App icon / logo source. |
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |
 | `scripts/package.mjs` | Produces `dist/Lilt.exe` and checksums. |
-| `test/*.test.ts` | Unit + integration tests (`app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump, previews, statusDisplay persistence, Spotify page resolution, statistics recording/toggling, diagnostics and the three reset scopes; `stats.test.ts` covers play counting, checkpoints, pause/restart rules, crash recovery, day rollover, clear/repair and newer-schema protection; `diagnostics.test.ts` covers every check tone and wording; `log.test.ts` covers the ring, seeding, rotation and clear; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window and four-second gap; `publisher.test.ts` covers both limits and timer behaviour; `spotifyLink.test.ts` covers the Deezer match, BiniLink fallbacks and service caching; `rateLimit.test.ts` simulates mid-song artwork arrivals through the real grouper, publisher and activity builder to prove deferral causes no lyric wait, spacing or window overflow). |
+| `test/*.test.ts` | Unit + integration tests (`dashboard.test.ts` checks the tab markup, every `byId` target exists once, and the tab/hash/keyboard wiring stays in place; `app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump, previews, statusDisplay persistence, Spotify page resolution, statistics recording/toggling, diagnostics and the three reset scopes; `stats.test.ts` covers play counting, checkpoints, pause/restart rules, crash recovery, day rollover, clear/repair and newer-schema protection; `diagnostics.test.ts` covers every check tone and wording; `log.test.ts` covers the ring, seeding, rotation and clear; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window and four-second gap; `publisher.test.ts` covers both limits and timer behaviour; `spotifyLink.test.ts` covers the Deezer match, BiniLink fallbacks and service caching; `rateLimit.test.ts` simulates mid-song artwork arrivals through the real grouper, publisher and activity builder to prove deferral causes no lyric wait, spacing or window overflow). |
 | `docs/` | Screenshots used by the public README and guide. |
 
 ## Design notes
