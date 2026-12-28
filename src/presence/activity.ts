@@ -5,6 +5,10 @@ import type { Track } from '../types.ts';
 export const MAX_TEXT = 128;
 export const MAX_BUTTON_LABEL = 32;
 
+/** Public project page linked from the always-present "View in GitHub" button. */
+export const PUBLIC_PAGE_URL = 'https://github.com/ady-exe/lilt';
+export const GITHUB_BUTTON_LABEL = 'View in GitHub';
+
 /**
  * Discord's status_display_type values: which activity field is shown after
  * "Listening to…" in server and DM member lists.
@@ -77,7 +81,8 @@ export interface DiscordPreview {
   state: string;
   artworkUrl: string | null;
   progress: boolean;
-  button: boolean;
+  /** Button labels Discord shows under the activity, in order. */
+  buttons: string[];
   /** True when this preview was built from a sample track instead of playback. */
   example: boolean;
 }
@@ -155,9 +160,15 @@ export function buildActivity(input: ActivityInput): ActivityResult {
     payload.details_url = link;
     payload.state_url = link;
   }
+  const buttons: Array<{ label: string; url: string }> = [];
   if (input.listenButton && link) {
-    payload.buttons = [{ label: truncate('Listen on Spotify', MAX_BUTTON_LABEL), url: link }];
+    buttons.push({ label: truncate('Listen on Spotify', MAX_BUTTON_LABEL), url: link });
   }
+  // Discord allows two activity buttons. The GitHub button is always present
+  // and sits alongside the optional Spotify button without changing any text
+  // fields or the activity layout.
+  buttons.push({ label: GITHUB_BUTTON_LABEL, url: PUBLIC_PAGE_URL });
+  payload.buttons = buttons;
 
   let startEpochMs: number | null = null;
   if (input.isPlaying && input.track.durationMs > 0) {
@@ -188,7 +199,7 @@ export function previewActivity(
     state: payload.state,
     artworkUrl: payload.assets?.large_image ?? null,
     progress: payload.timestamps !== undefined,
-    button: (payload.buttons?.length ?? 0) > 0,
+    buttons: (payload.buttons ?? []).map((button) => button.label),
     example: options.example ?? false,
   };
 }
@@ -228,6 +239,7 @@ export function buildTestActivity(statusDisplay: StatusDisplay = DEFAULT_STATUS_
     details: 'Lilt test — Discord RPC works',
     state: 'Play a song on Spotify to go live',
     status_display_type: STATUS_DISPLAY_TYPE[statusDisplay],
+    buttons: [{ label: GITHUB_BUTTON_LABEL, url: PUBLIC_PAGE_URL }],
   };
   return {
     payload,

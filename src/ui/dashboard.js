@@ -66,7 +66,7 @@
     miniDetails: byId('mini-details'),
     miniState: byId('mini-state'),
     miniProgress: byId('mini-progress'),
-    miniButton: byId('mini-button'),
+    miniButtons: byId('mini-buttons'),
   };
 
   var state = null;
@@ -428,8 +428,24 @@
     setText(el.previewNote, 'previewNote', STATUS_NOTE[display] || '');
 
     el.miniProgress.hidden = !preview.progress;
-    el.miniButton.hidden = !preview.button;
+    renderPreviewButtons(preview.buttons || []);
     showPreviewArt(preview.artworkUrl);
+  }
+
+  function renderPreviewButtons(labels) {
+    var container = el.miniButtons;
+    if (!container) return;
+    var key = labels.join('\n');
+    if (container.dataset.labels === key) return;
+    container.dataset.labels = key;
+    container.textContent = '';
+    for (var index = 0; index < labels.length; index++) {
+      var button = document.createElement('div');
+      button.className = 'mini-button';
+      button.textContent = labels[index];
+      container.appendChild(button);
+    }
+    container.hidden = labels.length === 0;
   }
 
   // ---------------------------------------------------------------------------

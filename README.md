@@ -6,7 +6,9 @@ line. The lyric and the song each keep their own card line, so the two never swa
 places. Lyrics are sent whole up to Discord's 128-character field limit — Lilt
 never pre-clips them to an assumed card width; Discord decides how much fits on
 screen — and fast lyrics can appear as a compact group of lines within the same
-limit.
+limit. Every activity also carries a **View in GitHub** button that opens the
+public Lilt page, and instrumental text always stays on its own line rather than
+joining a lyric.
 
 Version **1.4.1** sends full lyrics up to Discord's 128-character field limit
 instead of shortening them at 34 characters, removes the album hover text from
@@ -222,17 +224,20 @@ megabytes.
    for a brand-new track are loading, the previous activity is held for up to
    1.5 s; after that a placeholder appears. For the Discord state, `planner.ts`
    turns the lines into consecutive display units covering the whole track:
-   intros and blank lines become instrumental units, identical neighbours are
-   merged, duplicate timestamps keep the last line, and lines past the end are
-   skipped. `joinLyricText` joins lines with a space after `. ! ? … ; : ,` and
-   `, ` otherwise. `planLyricBlock` looks over the next ~25 s (up to 64 units)
-   and uses a beam search to pick a block partition — max 16 units, 128 code
-   points (`MAX_TEXT`, Discord's field limit) and four seconds between the first
-   lines of a block (`maxSpanMs`) — whose boundaries all land on free slots in
-   Discord's budget of five updates per 20.1 s and at least four seconds apart
-   (`earliestAllowedSendAt`, shared with the publisher), minimising how early
-   later lines are revealed. Slow lyrics therefore stay line by line and only
-   fast passages are packed. While no slot is free yet the plan starts from
+   intros, blank lines and lines that only repeat the instrumental text become
+   instrumental units, identical neighbours are merged, duplicate timestamps
+   keep the last line, and lines past the end are skipped. `joinLyricText` joins
+   lines with a space after `. ! ? … ; : ,` and `, ` otherwise. Instrumental
+   units are always standalone: `planLyricBlock` never joins one to a lyric
+   before or after it, even in a dense passage. `planLyricBlock` looks over the
+   next ~25 s (up to 64 units) and uses a beam search to pick a block partition
+   — max 16 units, 128 code points (`MAX_TEXT`, Discord's field limit) and four
+   seconds between the first lines of a block (`maxSpanMs`) — whose boundaries
+   all land on free slots in Discord's budget of five updates per 20.1 s and at
+   least four seconds apart (`earliestAllowedSendAt`, shared with the
+   publisher), minimising how early later lines are revealed. Slow lyrics
+   therefore stay line by line and only fast passages are packed. While no slot
+   is free yet the plan starts from
    where playback will be when it opens; when even that cannot cover a dense
    stretch within the field limit, the fallback keeps the block covering the
    most upcoming lines and the next plan skips to the line playing at the next
@@ -265,11 +270,15 @@ megabytes.
    is `assets.large_image` with no hover text (`large_text` is not sent), both
    card lines link through `details_url`/`state_url` and the cover through
    `large_url` when links are on, the optional `Listen on Spotify` button is
-   added, and `timestamps` only while playing with a known length. The link is
-   the track's resolved `open.spotify.com/track/<id>` page when
-   `SpotifyLinkService` finds one, otherwise the `open.spotify.com/search/…`
-   fallback. `previewActivity` turns the same `ActivityResult` into the
-   dashboard preview (card lines, member-list line, artwork, progress, button).
+   added alongside the always-present `View in GitHub` button
+   (`PUBLIC_PAGE_URL` = `https://github.com/ady-exe/lilt`), and `timestamps`
+   only while playing with a known length. Discord allows at most two activity
+   buttons, so the GitHub button fits without changing the text fields or card
+   layout. The link is the track's resolved `open.spotify.com/track/<id>` page
+   when `SpotifyLinkService` finds one, otherwise the
+   `open.spotify.com/search/…` fallback. `previewActivity` turns the same
+   `ActivityResult` into the dashboard preview (card lines, member-list line,
+   artwork, progress, button labels).
    `isArtworkOnlyChange`/`shouldDeferArtworkChange` detect cosmetic artwork-only
    changes; `LiltApp` holds one while at least two updates are already in
    Discord's window (`ARTWORK_DEFER_MIN_SENDS = 2`) and retries each tick, so it
@@ -383,7 +392,11 @@ megabytes.
   (joined with `, ` or a space after sentence punctuation, at most 128 code
   points — Discord's field limit — and only lines that start within four
   seconds of each other) so every block boundary gets a free slot — slow lyrics
-  stay line by line. When a dense stretch cannot fit the field limit, the planner
+  stay line by line. Instrumental units always stand alone and are never grouped
+  with a lyric; they show in their own update slot when the rate limit allows.
+  The activity also always includes a View in GitHub button opening the public
+  Lilt page, next to the optional Listen on Spotify button. When a dense stretch
+  cannot fit the field limit, the planner
   keeps the block covering the most upcoming lines and the next update shows the
   line playing at the next free slot. `publisher.ts` enforces both limits as a
   safety net and always sends whatever is current when a slot opens, never a

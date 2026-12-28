@@ -1382,9 +1382,19 @@ input.is-invalid {
   background: linear-gradient(90deg, #ffbd90, #ff7d8b);
 }
 
+.mini-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.mini-buttons[hidden] {
+  display: none;
+}
+
 .mini-button {
   align-self: flex-start;
-  margin-top: 7px;
   padding: 4px 10px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.08);

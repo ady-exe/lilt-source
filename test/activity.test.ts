@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ARTWORK_DEFER_MIN_SENDS,
+  GITHUB_BUTTON_LABEL,
   MAX_BUTTON_LABEL,
   MAX_TEXT,
+  PUBLIC_PAGE_URL,
   buildActivity,
   buildTestActivity,
   isArtworkOnlyChange,
@@ -55,7 +57,12 @@ test('buildActivity defaults to the lyric-first card while playing', () => {
   assert.equal('large_text' in (result.payload.assets ?? {}), false, 'the cover has no album hover text');
   assert.equal(result.payload.details_url, track.url);
   assert.equal(result.payload.state_url, track.url);
-  assert.deepEqual(result.payload.buttons, [{ label: 'Listen on Spotify', url: track.url }]);
+  assert.deepEqual(result.payload.buttons, [
+    { label: 'Listen on Spotify', url: track.url },
+    { label: GITHUB_BUTTON_LABEL, url: PUBLIC_PAGE_URL },
+  ]);
+  assert.equal(PUBLIC_PAGE_URL, 'https://github.com/ady-exe/lilt');
+  assert.equal(GITHUB_BUTTON_LABEL, 'View in GitHub');
 
   const start = 1_700_000_000_000 - 30_000;
   assert.equal(result.startEpochMs, start);
@@ -72,9 +79,9 @@ test('buildActivity leaves out timestamps while paused or when the length is unk
   assert.equal('timestamps' in unknownLength.payload, false);
 });
 
-test('buildActivity respects the button and link preferences', () => {
+test('optional Spotify button and links follow preferences while View in GitHub always stays', () => {
   const plain = buildActivity(input({ listenButton: false, links: false }));
-  assert.equal('buttons' in plain.payload, false);
+  assert.deepEqual(plain.payload.buttons, [{ label: 'View in GitHub', url: PUBLIC_PAGE_URL }]);
   assert.equal('details_url' in plain.payload, false);
   assert.equal('state_url' in plain.payload, false);
   assert.equal(plain.payload.assets?.large_url, undefined);
@@ -83,10 +90,20 @@ test('buildActivity respects the button and link preferences', () => {
   const insecure = buildActivity(
     input({ track: { ...track, url: 'http://insecure.test/track', artworkUrl: '' } }),
   );
-  assert.equal('buttons' in insecure.payload, false);
+  assert.deepEqual(insecure.payload.buttons, [{ label: 'View in GitHub', url: PUBLIC_PAGE_URL }]);
   assert.equal('details_url' in insecure.payload, false);
   assert.equal('state_url' in insecure.payload, false);
   assert.equal('assets' in insecure.payload, false);
+
+  const song = buildActivity(input({ statusDisplay: 'song', listenButton: false }));
+  assert.deepEqual(song.payload.buttons, [{ label: 'View in GitHub', url: PUBLIC_PAGE_URL }]);
+  assert.equal(song.payload.details, LABEL);
+  assert.equal(song.payload.state, 'Hello world', 'the button never changes the lyric fields');
+
+  const withSpotify = buildActivity(input({ listenButton: true }));
+  assert.equal(withSpotify.payload.buttons?.length, 2, 'Discord allows two activity buttons');
+  assert.equal(withSpotify.payload.details, 'Hello world');
+  assert.equal(withSpotify.payload.state, LABEL);
 });
 
 test('buildActivity leaves the album out of the cover art', () => {
@@ -208,7 +225,10 @@ test('a long lyric stays on its own line and never swaps places with the song', 
   });
   assert.equal(lyric.payload.details_url, track.url);
   assert.equal(lyric.payload.state_url, track.url, 'both card lines stay clickable');
-  assert.deepEqual(lyric.payload.buttons, [{ label: 'Listen on Spotify', url: track.url }]);
+  assert.deepEqual(lyric.payload.buttons, [
+    { label: 'Listen on Spotify', url: track.url },
+    { label: 'View in GitHub', url: PUBLIC_PAGE_URL },
+  ]);
 
   const app = buildActivity(input({ statusDisplay: 'app', line: LONG_LYRIC }));
   assert.equal(app.payload.details, lyric.payload.details);
@@ -315,7 +335,7 @@ test('previewActivity describes the member-list line, card lines and extras', ()
     state: LABEL,
     artworkUrl: track.artworkUrl,
     progress: true,
-    button: true,
+    buttons: ['Listen on Spotify', 'View in GitHub'],
     example: false,
   });
 
@@ -349,7 +369,7 @@ test('previewActivity describes the member-list line, card lines and extras', ()
   );
   assert.equal(plain.artworkUrl, null);
   assert.equal(plain.progress, false);
-  assert.equal(plain.button, false);
+  assert.deepEqual(plain.buttons, ['View in GitHub'], 'the GitHub button stays in the preview when Spotify is disabled');
 });
 
 test('isArtworkOnlyChange spots cosmetic art updates and ignores everything else', () => {
@@ -398,6 +418,7 @@ test('buildTestActivity produces a friendly listening activity with the chosen m
   assert.equal(result.startEpochMs, null);
   assert.match(result.payload.details, /Lilt/);
   assert.ok(Array.from(result.payload.state).length >= 2);
+  assert.deepEqual(result.payload.buttons, [{ label: 'View in GitHub', url: PUBLIC_PAGE_URL }]);
   assert.equal(typeof result.signature, 'string');
 
   assert.equal(buildTestActivity('song').payload.status_display_type, 2);

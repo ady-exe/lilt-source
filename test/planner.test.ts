@@ -112,25 +112,25 @@ test('buildLyricUnits covers intros, breaks, duplicate timestamps and the track 
   );
 
   assert.deepEqual(units, [
-    { startMs: 0, endMs: 2000, text: '♪ ♪' },
-    { startMs: 2000, endMs: 5000, text: 'First' },
-    { startMs: 5000, endMs: 10_000, text: '♪ ♪' },
-    { startMs: 10_000, endMs: 12_000, text: 'Second at ten' },
-    { startMs: 12_000, endMs: 20_000, text: 'Third' },
+    { startMs: 0, endMs: 2000, text: '♪ ♪', instrumental: true },
+    { startMs: 2000, endMs: 5000, text: 'First', instrumental: false },
+    { startMs: 5000, endMs: 10_000, text: '♪ ♪', instrumental: true },
+    { startMs: 10_000, endMs: 12_000, text: 'Second at ten', instrumental: false },
+    { startMs: 12_000, endMs: 20_000, text: 'Third', instrumental: false },
   ]);
 
   const noLyrics = buildLyricUnits([], 20_000, '   ');
-  assert.deepEqual(noLyrics, [{ startMs: 0, endMs: 20_000, text: '♪ ♪' }]);
+  assert.deepEqual(noLyrics, [{ startMs: 0, endMs: 20_000, text: '♪ ♪', instrumental: true }]);
 
   const unknownLength = buildLyricUnits([{ timeMs: 1000, text: ' Late  line ' }], 0, '~');
   assert.deepEqual(unknownLength, [
-    { startMs: 0, endMs: 1000, text: '~' },
-    { startMs: 1000, endMs: Number.POSITIVE_INFINITY, text: 'Late line' },
+    { startMs: 0, endMs: 1000, text: '~', instrumental: true },
+    { startMs: 1000, endMs: Number.POSITIVE_INFINITY, text: 'Late line', instrumental: false },
   ]);
 
   // Lines after the end of the track are never active.
   const lateOnly = buildLyricUnits([{ timeMs: 30_000, text: 'Too late' }], 20_000, '♪ ♪');
-  assert.deepEqual(lateOnly, [{ startMs: 0, endMs: 20_000, text: '♪ ♪' }]);
+  assert.deepEqual(lateOnly, [{ startMs: 0, endMs: 20_000, text: '♪ ♪', instrumental: true }]);
 
   const merged = buildLyricUnits(
     [
@@ -142,8 +142,23 @@ test('buildLyricUnits covers intros, breaks, duplicate timestamps and the track 
     INSTRUMENTAL,
   );
   assert.deepEqual(merged, [
-    { startMs: 0, endMs: 2000, text: 'Yeah' },
-    { startMs: 2000, endMs: 4000, text: 'Other' },
+    { startMs: 0, endMs: 2000, text: 'Yeah', instrumental: false },
+    { startMs: 2000, endMs: 4000, text: 'Other', instrumental: false },
+  ]);
+
+  // A lyric line that only repeats the instrumental text is a standalone
+  // instrumental unit too, never something the planner can attach to a lyric.
+  const explicitIcons = buildLyricUnits(
+    [
+      { timeMs: 0, text: '♪ ♪' },
+      { timeMs: 1000, text: 'First lyric' },
+    ],
+    4000,
+    INSTRUMENTAL,
+  );
+  assert.deepEqual(explicitIcons, [
+    { startMs: 0, endMs: 1000, text: '♪ ♪', instrumental: true },
+    { startMs: 1000, endMs: 4000, text: 'First lyric', instrumental: false },
   ]);
 
   assert.equal(findLyricUnitIndex(units, 0), 0);
@@ -303,6 +318,53 @@ test('an intro is never merged with a lyric from far ahead, even before a dense 
   assert.equal(blocks[0]?.startIndex, 0);
   assert.equal(blocks[0]?.endIndex, 0);
   assert.ok(blocks.slice(1).every((block) => block.sendAt - EPOCH >= 8000), 'the verse starts at 8 seconds');
+});
+
+test('an instrumental break is never grouped with the lyric before or after it', () => {
+  // The lyric is followed by a blank LRC line (the break) and then a lyric far
+  // enough away to make the next update slot. Earlier the planner joined the
+  // lyric and the break into "lyric. ♪ ♪" to bridge the four-second gap.
+  const source = [
+    '[00:00.00]You were right in front of me, (You were right in front of me).',
+    '[00:02.00]',
+    '[00:08.00]After the break',
+  ].join('\n');
+  const units = unitsFromLrc(source, 12_000);
+  assert.equal(units[1]?.text, '♪ ♪');
+  assert.equal(units[1]?.instrumental, true);
+
+  const { blocks } = play(units);
+  assert.deepEqual(
+    blocks.map((block) => [block.startIndex, block.endIndex, block.text]),
+    [
+      [0, 0, 'You were right in front of me, (You were right in front of me).'],
+      [1, 1, '♪ ♪'],
+      [2, 2, 'After the break'],
+    ],
+  );
+  assert.ok(
+    blocks.every((block) => block.text === '♪ ♪' || !block.text.includes('♪')),
+    'the instrumental text is never combined with a lyric',
+  );
+  assert.equal(blocks[1]?.sendAt, EPOCH + 4000, 'the break still gets its own update slot');
+});
+
+test('fast lyrics next to a break never mix the instrumental icons into the lyric', () => {
+  const source = [
+    '[00:00.00]First line',
+    '[00:01.00]Second line',
+    '[00:02.00]',
+    '[00:03.00]Third line',
+    '[00:04.00]Fourth line',
+    '[00:05.00]Fifth line',
+  ].join('\n');
+  const units = unitsFromLrc(source, 10_000);
+  const { blocks } = play(units);
+  for (const block of blocks) {
+    const mixed = block.text.includes('♪') && block.text !== '♪ ♪';
+    assert.equal(mixed, false, `instrumental icons mixed into a lyric: ${block.text}`);
+    if (block.text === '♪ ♪') assert.equal(block.startIndex, block.endIndex, 'a break is always a block by itself');
+  }
 });
 
 test('grouped lines respect the 128-character field limit, counting code points', () => {
@@ -492,7 +554,7 @@ test('a changed instrumental text rebuilds the units and clears the cached block
   assert.equal(after, 'la la');
 });
 
-test('instrumental breaks and intros are ordinary units and long gaps reset the budget', () => {
+test('instrumental breaks and intros are standalone units and long gaps reset the budget', () => {
   const source = [
     '[00:08.00]After the intro',
     '[00:09.00]Second',
@@ -511,6 +573,9 @@ test('instrumental breaks and intros are ordinary units and long gaps reset the 
     blocks.every((block) => block.text.length > 0),
     'every block has text',
   );
+  const breakBlock = blocks.find((block) => block.text === '♪ ♪' && block.startIndex > 0);
+  assert.ok(breakBlock, 'the mid-song break is shown');
+  assert.equal(breakBlock.startIndex, breakBlock.endIndex, 'the break is never grouped with a lyric');
   // After the long gap from 14s to 30s the budget is empty again, so the last
   // lines are shown one at a time.
   const lastTwo = blocks.slice(-2);

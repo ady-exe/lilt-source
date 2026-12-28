@@ -14,6 +14,8 @@ export interface LyricUnit {
   endMs: number;
   /** Tidy, non-empty text shown while this unit is active. */
   text: string;
+  /** True when the unit shows the instrumental text (intro, break, tail or instrumental track). */
+  instrumental: boolean;
 }
 
 export interface PlanOptions {
@@ -73,8 +75,10 @@ export function joinLyricText(left: string, right: string): string {
 /**
  * Turn synced lyric lines into consecutive display units covering the whole
  * track. Blank lines (instrumental breaks), the intro before the first line and
- * the tail after the last line all display the instrumental text. Neighbouring
- * units with the same text are merged because showing them needs no update.
+ * the tail after the last line all display the instrumental text. Units that
+ * show the instrumental text are flagged so the planner never joins them to a
+ * lyric line. Neighbouring units with the same text and kind are merged because
+ * showing them needs no update.
  */
 export function buildLyricUnits(
   lines: readonly LyricLine[],
@@ -86,18 +90,18 @@ export function buildLyricUnits(
   const sorted = [...lines].sort((a, b) => a.timeMs - b.timeMs);
   const units: LyricUnit[] = [];
 
-  const push = (startMs: number, endMs: number, text: string): void => {
+  const push = (startMs: number, endMs: number, text: string, instrumental: boolean): void => {
     if (endMs <= startMs) return;
     const previous = units.at(-1);
-    if (previous && previous.text === text && previous.endMs === startMs) {
+    if (previous && previous.text === text && previous.instrumental === instrumental && previous.endMs === startMs) {
       previous.endMs = endMs;
       return;
     }
-    units.push({ startMs, endMs, text });
+    units.push({ startMs, endMs, text, instrumental });
   };
 
   const firstTime = Math.max(0, sorted[0]?.timeMs ?? 0);
-  if (firstTime > 0) push(0, Math.min(firstTime, trackEnd), fallback);
+  if (firstTime > 0) push(0, Math.min(firstTime, trackEnd), fallback, true);
 
   for (let index = 0; index < sorted.length; index++) {
     const line = sorted[index];
@@ -106,10 +110,12 @@ export function buildLyricUnits(
     if (start >= trackEnd) break;
     const next = sorted[index + 1]?.timeMs;
     const end = next === undefined ? trackEnd : Math.min(Math.max(0, next), trackEnd);
-    push(start, Math.min(end, trackEnd), tidy(line.text) || fallback);
+    const text = tidy(line.text);
+    const instrumental = text.length === 0 || text === fallback;
+    push(start, Math.min(end, trackEnd), text || fallback, instrumental);
   }
 
-  if (units.length === 0) push(0, trackEnd, fallback);
+  if (units.length === 0) push(0, trackEnd, fallback, true);
   return units;
 }
 
@@ -299,22 +305,32 @@ export function planLyricBlock(
   }
 
   // Every block that could start at each local index, up to the text limit.
+  // Instrumental units always stand alone: they are never joined to a lyric
+  // before or after them, so the instrumental text cannot leak into a lyric.
   const choices: BlockOption[][] = [];
   for (let start = 0; start < count; start++) {
     const optionsAt: BlockOption[] = [];
-    let text = '';
+    const first = units[firstIndex + start];
+    if (!first) {
+      choices.push(optionsAt);
+      continue;
+    }
+    let text = truncate(first.text, maxText);
     let leadMs = 0;
-    const stop = Math.min(count, start + maxBlockUnits);
-    for (let end = start; end < stop; end++) {
-      const unit = units[firstIndex + end];
-      if (!unit) break;
-      if (end > start && (offsets[end] ?? 0) - (offsets[start] ?? 0) > maxSpanMs) break;
-      const part = truncate(unit.text, maxText);
-      const candidate = text.length === 0 ? part : joinLyricText(text, part);
-      if (Array.from(candidate).length > maxText) break;
-      if (end > start) leadMs += (offsets[end] ?? 0) - (offsets[start] ?? 0);
-      text = candidate;
-      optionsAt.push({ endIndex: end, text, leadMs });
+    optionsAt.push({ endIndex: start, text, leadMs });
+
+    if (!first.instrumental) {
+      const stop = Math.min(count, start + maxBlockUnits);
+      for (let end = start + 1; end < stop; end++) {
+        const unit = units[firstIndex + end];
+        if (!unit || unit.instrumental) break;
+        if ((offsets[end] ?? 0) - (offsets[start] ?? 0) > maxSpanMs) break;
+        const candidate = joinLyricText(text, truncate(unit.text, maxText));
+        if (Array.from(candidate).length > maxText) break;
+        leadMs += (offsets[end] ?? 0) - (offsets[start] ?? 0);
+        text = candidate;
+        optionsAt.push({ endIndex: end, text, leadMs });
+      }
     }
     choices.push(optionsAt);
   }
