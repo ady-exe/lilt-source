@@ -26,6 +26,7 @@ test('DEFAULT_CONFIG has sensible defaults', () => {
     lyricDelayMs: 0,
     statusDisplay: 'lyric',
     cardLayout: 'lyric',
+    statistics: true,
   });
 });
 
@@ -43,6 +44,7 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     lyricDelayMs: Number.NaN,
     statusDisplay: 'banner',
     cardLayout: 'grid',
+    statistics: 'yes',
   });
   assert.deepEqual(cleaned, {
     discordClientId: DISCORD_ID,
@@ -53,7 +55,13 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     lyricDelayMs: 0,
     statusDisplay: 'lyric',
     cardLayout: 'lyric',
+    statistics: true,
   });
+
+  // Statistics are on by default for existing configs, and can be turned off.
+  assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).statistics, true);
+  assert.equal(normalizeConfig({ statistics: false }).statistics, false);
+  assert.equal(normalizeConfig({ statistics: true }).statistics, true);
 
   // Config files without the preference get the current defaults.
   assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).statusDisplay, 'lyric');
@@ -121,6 +129,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     lyricDelayMs: 250,
     statusDisplay: 'app',
     cardLayout: 'song',
+    statistics: false,
   });
   assert.deepEqual(patch, {
     discordClientId: DISCORD_ID,
@@ -131,6 +140,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     lyricDelayMs: 250,
     statusDisplay: 'app',
     cardLayout: 'song',
+    statistics: false,
   });
 });
 
@@ -150,6 +160,9 @@ test('validateConfigPatch produces friendly errors for bad input', () => {
   assert.throws(() => validateConfigPatch({ showWhenPaused: 'yes' }), /must be true or false/);
   assert.throws(() => validateConfigPatch({ listenButton: 1 }), /must be true or false/);
   assert.throws(() => validateConfigPatch({ links: null }), /must be true or false/);
+  assert.throws(() => validateConfigPatch({ statistics: 'yes' }), /statistics must be true or false/);
+  assert.throws(() => validateConfigPatch({ statistics: 1 }), /statistics must be true or false/);
+  assert.deepEqual(validateConfigPatch({ statistics: false }), { statistics: false });
   assert.throws(() => validateConfigPatch({ instrumentalText: 5 }), /must be text/);
   assert.throws(() => validateConfigPatch({ instrumentalText: 'x'.repeat(129) }), /128 characters or fewer/);
 
@@ -206,6 +219,31 @@ test('Store tolerates corrupt or partial files', (t: TestContext) => {
 
   writeFileSync(store.configPath, JSON.stringify({ discordClientId: 7 }), 'utf8');
   assert.deepEqual(store.loadConfig(), DEFAULT_CONFIG);
+});
+
+test('Store keeps data paths together and records the statistics schema marker', (t: TestContext) => {
+  const tmp = makeTempDir('store-version');
+  t.after(tmp.cleanup);
+  const store = new Store(tmp.dir);
+  assert.equal(store.statsPath, join(tmp.dir, 'statistics.db'));
+  assert.equal(store.logPath, join(tmp.dir, 'lilt.log'));
+  assert.equal(store.dataVersionPath, join(tmp.dir, 'data-version.json'));
+  assert.equal(existsSync(store.dataVersionPath), false);
+
+  store.ensureDataVersion(1);
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });
+
+  // Same schema: the marker is left untouched.
+  writeFileSync(store.dataVersionPath, '{"statisticsSchema":1,"note":"kept"}', 'utf8');
+  store.ensureDataVersion(1);
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1, note: 'kept' });
+
+  // A different schema rewrites it; a corrupt marker is replaced.
+  store.ensureDataVersion(2);
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 2 });
+  writeFileSync(store.dataVersionPath, 'not json', 'utf8');
+  store.ensureDataVersion(1);
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });
 });
 
 test('defaultDataDir uses LILT_DATA_DIR when set', (t: TestContext) => {

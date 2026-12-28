@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
@@ -8,8 +8,9 @@ import { LiltApp, type DashboardState } from '../src/app.ts';
 import { DEFAULT_CONFIG } from '../src/config.ts';
 import type { PlaybackSource, PlaybackSourceHandlers } from '../src/local/player.ts';
 import type { SmtcSample } from '../src/local/smtc.ts';
-import { silentLog } from '../src/log.ts';
+import { Logger, silentLog } from '../src/log.ts';
 import { probeRunningLilt } from '../src/server/server.ts';
+import { localDateKey } from '../src/stats.ts';
 import { Store } from '../src/store.ts';
 import { jsonResponse, makeFetchSpy, makeTempDir, waitFor } from './helpers.ts';
 
@@ -94,7 +95,6 @@ async function errorFrom(response: Response): Promise<string> {
 
 test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics → state flow', async (t: TestContext) => {
   const tmp = makeTempDir('app');
-  t.after(tmp.cleanup);
 
   let lyricRequests = 0;
   let artworkRequests = 0;
@@ -140,6 +140,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   await app.start();
   t.after(async () => {
     await app.stop();
+    tmp.cleanup();
   });
 
   const base = app.dashboardUrl;
@@ -195,6 +196,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(initial.version, 'dev');
   assert.equal(initial.dataDir, store.dir);
   assert.equal(initial.logPath, store.logPath);
+  assert.equal(initial.statisticsPath, store.statsPath);
   assert.equal(initial.dashboardUrl, base);
   assert.deepEqual(initial.config, DEFAULT_CONFIG);
   assert.deepEqual(initial.spotify, { detected: false, error: null });
@@ -207,6 +209,38 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(initial.presence.pending, false);
   assert.equal(initial.presence.artworkDeferred, false);
   assert.equal('redirectUri' in initial, false);
+
+  // Statistics start enabled by default: a working but empty local database.
+  assert.equal(initial.config.statistics, true);
+  assert.equal(initial.statistics.enabled, true);
+  assert.equal(initial.statistics.available, true);
+  assert.equal(initial.statistics.error, null);
+  assert.equal(initial.statistics.schemaVersion, 1);
+  assert.equal(initial.statistics.totalPlays, 0);
+  assert.equal(initial.statistics.totalListenedMs, 0);
+  assert.equal(initial.statistics.uniqueArtists, 0);
+  assert.equal(initial.statistics.uniqueTracks, 0);
+  assert.equal(initial.statistics.firstPlayedAt, null);
+  assert.equal(initial.statistics.lastPlayedAt, null);
+  assert.deepEqual(initial.statistics.topArtists, []);
+  assert.deepEqual(initial.statistics.topTracks, []);
+  assert.deepEqual(initial.statistics.history, []);
+  assert.equal(initial.statistics.last7Days.length, 7);
+  assert.equal(initial.statistics.last7Days[6]?.date, localDateKey(Date.now()), 'the last bar is today');
+  assert.ok(initial.statistics.databaseBytes > 0, 'the SQLite file exists in the data folder');
+
+  // Live diagnostics describe the idle, not-yet-configured app.
+  assert.equal(initial.diagnostics.dataDir, store.dir);
+  assert.equal(initial.diagnostics.logPath, store.logPath);
+  assert.deepEqual(initial.diagnostics.recent, []);
+  const idleChecks = Object.fromEntries(initial.diagnostics.checks.map((check) => [check.id, check]));
+  assert.equal(idleChecks.spotify?.tone, 'idle');
+  assert.equal(idleChecks.lyrics?.tone, 'idle');
+  assert.equal(idleChecks.discord?.tone, 'idle');
+  assert.equal(idleChecks.discord?.headline, 'Not set up');
+  assert.equal(idleChecks.presence?.tone, 'idle');
+  assert.equal(idleChecks.statistics?.tone, 'ok');
+  assert.equal(idleChecks.statistics?.headline, 'Recording locally');
 
   // With nothing playing the previews use a friendly example song, for every
   // combination of card layout and member-list status text.
@@ -361,6 +395,18 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     }
   }
 
+  // Diagnostics answer "is it working?" from the live state.
+  const liveChecks = Object.fromEntries(live.diagnostics.checks.map((check) => [check.id, check]));
+  assert.equal(liveChecks.spotify?.tone, 'ok');
+  assert.equal(liveChecks.spotify?.headline, 'Playing');
+  assert.equal(liveChecks.spotify?.detail, 'Playing Test Song — Test Artist.');
+  assert.equal(liveChecks.lyrics?.tone, 'ok');
+  assert.equal(liveChecks.lyrics?.headline, 'Synced lyrics found');
+  assert.equal(liveChecks.lyrics?.detail, '3 timed lines matched to Test Song — Test Artist.');
+  assert.equal(liveChecks.discord?.tone, 'idle');
+  assert.equal(liveChecks.presence?.tone, 'idle');
+  assert.equal(liveChecks.statistics?.tone, 'ok');
+
   // --- Preferences and lyric delay ------------------------------------------
   const delayedResponse = await postJson(base, '/api/config', { lyricDelayMs: 3000 });
   assert.equal(delayedResponse.status, 200);
@@ -388,6 +434,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     lyricDelayMs: 0,
     statusDisplay: 'app',
     cardLayout: 'song',
+    statistics: true,
   });
   assert.equal(prefs.nowPlaying?.lyrics.line, 'First sung line');
   // A song-first card with app-name member status: the card lines follow the
@@ -454,6 +501,10 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(duringAd.spotify.detected, true, 'Spotify desktop is still there during an ad');
   assert.equal(duringAd.discordPreviews.lyric.lyric.example, true, 'previews fall back to the sample while nothing plays');
   assert.equal(duringAd.discordPreviews.song.lyric.example, true, 'every layout falls back to the sample too');
+  const adChecks = Object.fromEntries(duringAd.diagnostics.checks.map((check) => [check.id, check]));
+  assert.equal(adChecks.spotify?.headline, 'Ad break');
+  assert.equal(adChecks.spotify?.tone, 'warn');
+  assert.equal(adChecks.lyrics?.headline, 'Waiting for a song');
 
   source.emit({ found: false, state: 'none', title: '', artist: '', album: '', positionMs: 0, durationMs: 0, sampledAt: 0 });
   await waitFor(async () => {
@@ -507,7 +558,6 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
 
 test('LiltApp waits for slower lyrics and still shows the song when lyrics fail', async (t: TestContext) => {
   const tmp = makeTempDir('app-wait');
-  t.after(tmp.cleanup);
 
   const pendingLyrics: Array<() => void> = [];
   const { fetchImpl } = makeFetchSpy((url) => {
@@ -530,6 +580,7 @@ test('LiltApp waits for slower lyrics and still shows the song when lyrics fail'
   await app.start();
   t.after(async () => {
     await app.stop();
+    tmp.cleanup();
   });
 
   source.emit();
@@ -558,7 +609,6 @@ test('LiltApp waits for slower lyrics and still shows the song when lyrics fail'
 
 test('LiltApp retries a failed cover art lookup and attaches the art when it recovers', async (t: TestContext) => {
   const tmp = makeTempDir('app-art-retry');
-  t.after(tmp.cleanup);
 
   let deezerCalls = 0;
   let itunesCalls = 0;
@@ -595,6 +645,7 @@ test('LiltApp retries a failed cover art lookup and attaches the art when it rec
   await app.start();
   t.after(async () => {
     await app.stop();
+    tmp.cleanup();
   });
 
   source.emit();
@@ -625,7 +676,6 @@ test('LiltApp retries a failed cover art lookup and attaches the art when it rec
 
 test('LiltApp puts the actual Spotify track page on the activity and dashboard when it resolves', async (t: TestContext) => {
   const tmp = makeTempDir('app-track-link');
-  t.after(tmp.cleanup);
 
   const resolvedUrl = 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b';
   let biniLinkCalls = 0;
@@ -662,6 +712,7 @@ test('LiltApp puts the actual Spotify track page on the activity and dashboard w
   await app.start();
   t.after(async () => {
     await app.stop();
+    tmp.cleanup();
   });
 
   source.emit();
@@ -682,6 +733,277 @@ test('LiltApp puts the actual Spotify track page on the activity and dashboard w
       assert.deepEqual(state.discordPreviews[layout][statusDisplay].buttons, expectedButtons);
     }
   }
+});
+
+test('LiltApp records local statistics, shows live diagnostics and resets data in three scopes', async (t: TestContext) => {
+  const tmp = makeTempDir('app-local-data');
+  let clock = new Date(2026, 11, 28, 12, 0, 0, 0).getTime();
+  let mono = 1000;
+  const { fetchImpl } = makeFetchSpy((url) => {
+    if (url.origin === 'https://lrclib.net') return new Response(null, { status: 404 });
+    if (url.origin === 'https://api.deezer.com') return jsonResponse({ data: [] });
+    if (url.origin === 'https://itunes.apple.com') return jsonResponse({ results: [] });
+    throw new Error(`Unexpected request: ${url.href}`);
+  });
+
+  const store = new Store(tmp.dir);
+  const logger = new Logger(store.logPath, true);
+  const source = new FakePlaybackSource();
+  const app = new LiltApp({
+    store,
+    log: logger,
+    assets: ASSETS,
+    port: 0,
+    fetchImpl,
+    playbackSource: source,
+    nowEpoch: () => clock,
+    nowMonotonic: () => mono,
+  });
+  await app.start();
+  t.after(async () => {
+    await app.stop();
+    tmp.cleanup();
+  });
+
+  const base = app.dashboardUrl;
+  const getState = async (): Promise<DashboardState> => {
+    const response = await fetch(`${base}/api/state`);
+    assert.equal(response.status, 200);
+    return (await response.json()) as DashboardState;
+  };
+  const checksOf = (state: DashboardState) =>
+    Object.fromEntries(state.diagnostics.checks.map((check) => [check.id, check]));
+  const stepPlayback = (fromPositionMs: number, ms: number): void => {
+    for (let elapsed = 2000; elapsed <= ms; elapsed += 2000) {
+      clock += 2000;
+      mono += 2000;
+      source.emit({ positionMs: fromPositionMs + elapsed });
+    }
+  };
+
+  // The data folder marker is written on start, and startup lines are in the log.
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });
+  const started = await getState();
+  assert.equal(started.statistics.enabled, true);
+  assert.equal(started.statistics.available, true);
+  assert.equal(started.statistics.totalPlays, 0);
+  assert.ok(started.diagnostics.recent.length >= 2);
+  assert.ok(started.diagnostics.recent.some((entry) => entry.message.includes('is running. Dashboard:')));
+  assert.ok(started.diagnostics.recent.some((entry) => entry.message === `Data folder: ${store.dir}`));
+
+  // Start a song and let it play for ten seconds (in two-second samples).
+  const firstPlayStart = clock;
+  source.emit({ positionMs: 1000 });
+  await waitFor(async () => {
+    const state = await getState();
+    return state.nowPlaying?.lyrics.status === 'unavailable' && state.nowPlaying.track.title === 'Test Song';
+  }, 'the song and its missing lyrics are shown');
+  stepPlayback(1000, 10_000);
+  let state = await getState();
+  assert.equal(state.statistics.totalPlays, 1);
+  assert.equal(state.statistics.totalListenedMs, 6000, 'saved at the five-second checkpoint');
+  assert.equal(state.statistics.uniqueArtists, 1);
+  assert.equal(state.statistics.uniqueTracks, 1);
+  assert.equal(state.statistics.firstPlayedAt, firstPlayStart);
+  assert.deepEqual(
+    state.statistics.history.map((entry) => [entry.title, entry.artist, entry.listenedMs, entry.completed]),
+    [['Test Song', 'Test Artist', 6000, false]],
+  );
+  assert.deepEqual(state.statistics.topArtists, [{ name: 'Test Artist', plays: 1, listenedMs: 6000 }]);
+  assert.deepEqual(state.statistics.topTracks, [
+    { title: 'Test Song', artist: 'Test Artist', plays: 1, listenedMs: 6000 },
+  ]);
+  assert.equal(state.statistics.last7Days[6]?.plays, 1);
+  assert.equal(state.statistics.last7Days[6]?.date, localDateKey(clock));
+  let checks = checksOf(state);
+  assert.equal(checks.spotify?.tone, 'ok');
+  assert.equal(checks.spotify?.headline, 'Playing');
+  assert.equal(checks.lyrics?.tone, 'warn');
+  assert.equal(checks.lyrics?.headline, 'No synced lyrics');
+  assert.equal(
+    checks.lyrics?.detail,
+    'No lyrics were found on LRCLIB for Test Song — Test Artist, so Lilt shows the song only.',
+  );
+  assert.equal(checks.statistics?.tone, 'ok');
+  assert.equal(checks.statistics?.detail, '1 play and 6 s saved. New plays are written as they happen.');
+  assert.ok(state.diagnostics.recent.some((entry) => entry.message === 'Now playing: Test Artist — Test Song'));
+
+  // An ad finishes the play with the last two seconds included.
+  clock += 2000;
+  mono += 2000;
+  source.emit({ state: 'ad', title: 'Advertisement', artist: 'Spotify' });
+  await waitFor(async () => (await getState()).absence === 'ad', 'ad detected');
+  state = await getState();
+  assert.equal(state.statistics.totalListenedMs, 12_000);
+  checks = checksOf(state);
+  assert.equal(checks.spotify?.headline, 'Ad break');
+  assert.equal(checks.lyrics?.headline, 'Waiting for a song');
+  assert.equal(checks.statistics?.detail, '1 play and 12 s saved. New plays are written as they happen.');
+
+  clock += 2000;
+  mono += 2000;
+  source.emit({ found: false, state: 'none', title: '', artist: '', album: '', positionMs: 0, durationMs: 0, sampledAt: 0 });
+  await waitFor(async () => (await getState()).absence === 'nothing', 'silence detected');
+
+  // Turning recording off keeps what was saved and ignores new songs.
+  const offResponse = await postJson(base, '/api/config', { statistics: false });
+  assert.equal(offResponse.status, 200);
+  state = (await offResponse.json()) as DashboardState;
+  assert.equal(state.config.statistics, false);
+  assert.equal(state.statistics.enabled, false);
+  assert.equal(state.statistics.totalPlays, 1);
+  assert.equal(checksOf(state).statistics?.tone, 'idle');
+  assert.equal(checksOf(state).statistics?.headline, 'Off');
+
+  source.emit({ positionMs: 1000 });
+  await waitFor(async () => (await getState()).nowPlaying !== null, 'the ignored song is shown');
+  stepPlayback(1000, 10_000);
+  state = await getState();
+  assert.equal(state.statistics.totalPlays, 1);
+  assert.equal(state.statistics.totalListenedMs, 12_000);
+
+  // Turning it back on records a fresh play for the song already playing.
+  const onResponse = await postJson(base, '/api/config', { statistics: true });
+  assert.equal(onResponse.status, 200);
+  clock += 2000;
+  mono += 2000;
+  source.emit({ positionMs: 13_000 });
+  stepPlayback(13_000, 6000);
+  state = await getState();
+  assert.equal(state.statistics.enabled, true);
+  assert.equal(state.statistics.totalPlays, 2);
+  assert.equal(state.statistics.totalListenedMs, 18_000);
+  assert.equal(state.statistics.history.length, 2);
+  assert.equal(state.statistics.history[0]?.listenedMs, 6000);
+  assert.equal(state.statistics.history[1]?.listenedMs, 12_000);
+  assert.equal(checksOf(state).statistics?.detail, '2 plays and 18 s saved. New plays are written as they happen.');
+
+  // --- Reset validation ------------------------------------------------------
+  const badScope = await postJson(base, '/api/data/reset', { scope: 'everything-please' });
+  assert.equal(badScope.status, 400);
+  assert.match(await errorFrom(badScope), /Choose what to reset/);
+  const notObject = await postJson(base, '/api/data/reset', []);
+  assert.equal(notObject.status, 400);
+  assert.match(await errorFrom(notObject), /JSON object/);
+  const getReset = await fetch(`${base}/api/data/reset`);
+  assert.equal(getReset.status, 405);
+  assert.equal((await getState()).statistics.totalPlays, 2);
+
+  // Settings to check that clearing statistics and logs keeps them.
+  const customConfig = {
+    showWhenPaused: false,
+    listenButton: false,
+    links: false,
+    instrumentalText: 'La la',
+    lyricDelayMs: 500,
+    statusDisplay: 'app',
+    cardLayout: 'song',
+    statistics: true,
+  };
+  const prefsResponse = await postJson(base, '/api/config', customConfig);
+  assert.equal(prefsResponse.status, 200);
+  assert.equal(((await prefsResponse.json()) as DashboardState).config.lyricDelayMs, 500);
+  const logBefore = readFileSync(store.logPath, 'utf8');
+  assert.ok(logBefore.includes('Now playing'));
+
+  // Clear statistics: plays go, settings and logs stay.
+  const clearedStats = await postJson(base, '/api/data/reset', { scope: 'statistics' });
+  assert.equal(clearedStats.status, 200);
+  state = (await clearedStats.json()) as DashboardState;
+  assert.equal(state.statistics.totalPlays, 0);
+  assert.equal(state.statistics.totalListenedMs, 0);
+  assert.deepEqual(state.statistics.history, []);
+  assert.deepEqual(state.statistics.topArtists, []);
+  assert.deepEqual(state.statistics.topTracks, []);
+  assert.equal(state.statistics.available, true);
+  assert.equal(state.statistics.enabled, true);
+  assert.equal(state.config.showWhenPaused, false);
+  assert.equal(state.config.cardLayout, 'song');
+  assert.equal(state.config.statusDisplay, 'app');
+  assert.equal(state.config.instrumentalText, 'La la');
+  assert.equal(state.config.lyricDelayMs, 500);
+  assert.equal(state.config.listenButton, false);
+  assert.equal(state.config.links, false);
+  assert.equal(state.config.statistics, true);
+  assert.equal(checksOf(state).statistics?.headline, 'Recording locally');
+  assert.equal(
+    checksOf(state).statistics?.detail,
+    'No plays saved yet. A song counts once it has played for five seconds.',
+  );
+  assert.equal(state.diagnostics.recent[0]?.message, 'Listening statistics cleared. Settings and logs were kept.');
+  assert.ok(readFileSync(store.logPath, 'utf8').length > 0, 'the log file was not cleared');
+  assert.equal(store.loadConfig().cardLayout, 'song');
+
+  // Clear logs: the log restarts with the confirmation line; settings and stats stay.
+  const clearedLogs = await postJson(base, '/api/data/reset', { scope: 'logs' });
+  assert.equal(clearedLogs.status, 200);
+  state = (await clearedLogs.json()) as DashboardState;
+  assert.equal(state.config.cardLayout, 'song');
+  assert.equal(state.statistics.available, true);
+  assert.equal(state.diagnostics.recent.length, 1);
+  assert.equal(state.diagnostics.recent[0]?.message, 'Logs cleared. Settings and statistics were kept.');
+  const logLinesAfterClear = readFileSync(store.logPath, 'utf8').trim().split('\n');
+  assert.equal(logLinesAfterClear.length, 1);
+  assert.match(logLinesAfterClear[0] ?? '', /Logs cleared\. Settings and statistics were kept\.$/);
+
+  // Record one more play, then reset everything back to a fresh install.
+  clock += 2000;
+  mono += 2000;
+  source.emit({ positionMs: 20_000 });
+  stepPlayback(20_000, 6000);
+  assert.equal((await getState()).statistics.totalPlays, 1);
+
+  const resetAll = await postJson(base, '/api/data/reset', { scope: 'everything' });
+  assert.equal(resetAll.status, 200);
+  state = (await resetAll.json()) as DashboardState;
+  assert.deepEqual(state.config, DEFAULT_CONFIG);
+  assert.deepEqual(store.loadConfig(), DEFAULT_CONFIG);
+  assert.equal(state.statistics.totalPlays, 0);
+  assert.equal(state.statistics.totalListenedMs, 0);
+  assert.deepEqual(state.statistics.history, []);
+  assert.equal(state.statistics.enabled, true);
+  assert.equal(state.statistics.available, true);
+  assert.equal(state.statistics.schemaVersion, 1);
+  assert.deepEqual(state.diagnostics.recent.map((entry) => entry.message), [
+    'All local data was reset. Settings are back to defaults and statistics are recording again.',
+  ]);
+  const logLinesAfterReset = readFileSync(store.logPath, 'utf8').trim().split('\n');
+  assert.equal(logLinesAfterReset.length, 1);
+  assert.match(logLinesAfterReset[0] ?? '', /All local data was reset\./);
+  checks = checksOf(state);
+  assert.equal(
+    checks.statistics?.detail,
+    'No plays saved yet. A song counts once it has played for five seconds.',
+  );
+  assert.equal(checks.discord?.headline, 'Not set up');
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });
+
+  // A fresh play after the reset is counted again.
+  clock += 2000;
+  mono += 2000;
+  source.emit({ positionMs: 27_000 });
+  stepPlayback(27_000, 6000);
+  assert.equal((await getState()).statistics.totalPlays, 1);
+});
+
+test('LiltApp opens statistics only when it starts, so a second launch never touches the database', async (t: TestContext) => {
+  const tmp = makeTempDir('app-second-launch');
+  const store = new Store(tmp.dir);
+  const source = new FakePlaybackSource();
+  const app = new LiltApp({ store, log: silentLog, assets: ASSETS, port: 0, playbackSource: source });
+
+  // Constructing the app (as a second launch does before probing the port)
+  // must not create or recover anything in the data folder.
+  assert.equal(existsSync(store.statsPath), false, 'constructing LiltApp leaves statistics.db alone');
+  assert.equal(existsSync(store.dataVersionPath), false, 'no data marker before start');
+
+  await app.start();
+  t.after(async () => {
+    await app.stop();
+    tmp.cleanup();
+  });
+  assert.equal(existsSync(store.statsPath), true, 'starting Lilt opens the statistics database');
+  assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });
 });
 
 test('probeRunningLilt only trusts a service that identifies itself as Lilt', async (t) => {

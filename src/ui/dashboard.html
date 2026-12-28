@@ -259,10 +259,112 @@
           </div>
         </form>
       </section>
+
+      <article class="panel stats-panel" aria-labelledby="stats-heading">
+        <div class="panel-head">
+          <div>
+            <h2 id="stats-heading">Listening statistics</h2>
+            <p>Local counts of what you listen to on Spotify. They stay in your Lilt data folder.</p>
+          </div>
+        </div>
+
+        <label class="toggle stats-toggle">
+          <input type="checkbox" id="pref-statistics">
+          <span class="switch" aria-hidden="true"></span>
+          <span class="toggle-copy"><b>Record listening statistics</b><small>Counts plays, listening time, top artists and a short history in statistics.db. A song counts once it has played for five seconds. Nothing is uploaded.</small></span>
+        </label>
+
+        <p class="stats-note" id="stats-note">Statistics are saved on this PC as you listen.</p>
+
+        <div class="stat-grid" id="stats-grid" hidden>
+          <div class="stat-tile">
+            <span class="stat-value" id="stat-time">0 min</span>
+            <span class="stat-label">Listening time</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-value" id="stat-plays">0</span>
+            <span class="stat-label">Songs played</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-value" id="stat-artists">0</span>
+            <span class="stat-label">Artists</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-value" id="stat-tracks">0</span>
+            <span class="stat-label">Songs</span>
+          </div>
+        </div>
+        <p class="stats-since" id="stats-since" hidden></p>
+
+        <p class="stats-empty" id="stats-empty">Nothing recorded yet. Play a song in the Spotify desktop app for at least five seconds and it will show up here.</p>
+
+        <div class="stats-cols" id="stats-cols" hidden>
+          <div>
+            <h3>Top artists</h3>
+            <ol class="rank-list" id="stats-artists-list"></ol>
+          </div>
+          <div>
+            <h3>Top songs</h3>
+            <ol class="rank-list" id="stats-tracks-list"></ol>
+          </div>
+        </div>
+
+        <div class="week" id="stats-week-wrap" hidden>
+          <h3>Last 7 days</h3>
+          <div class="week-chart" id="stats-week" role="img" aria-label="Listening time per day over the last seven days"></div>
+        </div>
+
+        <div class="history" id="stats-history-wrap" hidden>
+          <h3>Recent history</h3>
+          <ul class="history-list" id="stats-history"></ul>
+        </div>
+      </article>
+
+      <article class="panel diag-panel" aria-labelledby="diag-heading">
+        <div class="panel-head">
+          <div>
+            <h2 id="diag-heading">Diagnostics</h2>
+            <p>A live look at whether Spotify, lyrics and Discord are working right now.</p>
+          </div>
+          <span class="live-flag" id="diag-live">Live</span>
+        </div>
+
+        <ul class="check-list" id="diag-checks"></ul>
+
+        <details class="recent-log" id="diag-log">
+          <summary>Recent log activity <span class="recent-count" id="diag-count"></span></summary>
+          <ol class="log-list" id="diag-recent"></ol>
+        </details>
+
+        <div class="data-box">
+          <h3>Local data</h3>
+          <dl class="path-list">
+            <div>
+              <dt>Folder</dt>
+              <dd><code id="data-dir"></code></dd>
+            </div>
+            <div>
+              <dt>Log</dt>
+              <dd><code id="log-path"></code></dd>
+            </div>
+            <div>
+              <dt>Statistics</dt>
+              <dd><code id="stats-path"></code></dd>
+            </div>
+          </dl>
+          <p class="hint">All three stay on this PC. Replacing Lilt.exe for an update keeps this folder, so settings and statistics carry over.</p>
+          <div class="tool-buttons">
+            <button type="button" class="btn btn-small" id="reset-statistics">Clear statistics</button>
+            <button type="button" class="btn btn-small" id="clear-logs">Clear logs</button>
+            <button type="button" class="btn btn-small btn-danger" id="reset-everything">Reset everything…</button>
+          </div>
+          <p class="hint reset-hint" id="reset-hint">Clear statistics keeps your settings and logs. Clear logs keeps your settings and statistics. Reset everything returns every setting to its default and deletes plays and logs.</p>
+        </div>
+      </article>
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">1.4.4</span></span>
+      <span>Lilt <span id="version">1.5.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

@@ -16,16 +16,24 @@ export function defaultDataDir(): string {
   return join(configHome, 'lilt');
 }
 
-/** Everything Lilt saves lives in one folder: settings and the log. */
+/**
+ * Everything Lilt saves lives in one folder that belongs to the user, not to a
+ * particular Lilt.exe: settings, statistics, log and the data-format marker.
+ * Replacing the executable never touches it.
+ */
 export class Store {
   readonly dir: string;
   readonly configPath: string;
   readonly logPath: string;
+  readonly statsPath: string;
+  readonly dataVersionPath: string;
 
   constructor(dir: string = defaultDataDir()) {
     this.dir = dir;
     this.configPath = join(dir, 'config.json');
     this.logPath = join(dir, 'lilt.log');
+    this.statsPath = join(dir, 'statistics.db');
+    this.dataVersionPath = join(dir, 'data-version.json');
     mkdirSync(dir, { recursive: true });
 
     // Lilt 1.0 kept Spotify login tokens here. Local playback needs no
@@ -47,6 +55,25 @@ export class Store {
 
   saveConfig(config: AppConfig): void {
     this.writeJson(this.configPath, config, 0o644);
+  }
+
+  /**
+   * Record the schema of the saved data so an older Lilt can tell that a newer
+   * version has since written a format it may not understand. Best-effort: a
+   * failure here never stops Lilt.
+   */
+  ensureDataVersion(statisticsSchema: number): void {
+    try {
+      const current = JSON.parse(readFileSync(this.dataVersionPath, 'utf8')) as { statisticsSchema?: unknown };
+      if (current && current.statisticsSchema === statisticsSchema) return;
+    } catch {
+      // Missing or unreadable: write a fresh marker below.
+    }
+    try {
+      this.writeJson(this.dataVersionPath, { statisticsSchema }, 0o644);
+    } catch {
+      // The marker is informational only.
+    }
   }
 
   private writeJson(path: string, value: unknown, mode: number): void {

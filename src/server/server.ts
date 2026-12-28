@@ -53,6 +53,7 @@ export interface DashboardBackend {
   reconnectDiscord(): void;
   testPresence(): void;
   seekPlayback(input: unknown): void | Promise<void>;
+  resetLocalData(input: unknown): void;
 }
 
 export interface DashboardServerOptions {
@@ -72,6 +73,7 @@ const POST_ENDPOINTS = new Set([
   '/api/discord/reconnect',
   '/api/presence/test',
   '/api/playback/seek',
+  '/api/data/reset',
 ]);
 
 const DASHBOARD_HEADERS = {
@@ -232,6 +234,12 @@ export class DashboardServer {
           this.backend.testPresence();
           this.sendJson(response, 200, this.backend.getState());
           return;
+        case '/api/data/reset': {
+          const body = await this.readJsonRequest(request, 'Send the reset choice as JSON.');
+          this.backend.resetLocalData(body);
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        }
         default:
           this.sendJson(response, 404, { error: 'Unknown API endpoint.' });
       }

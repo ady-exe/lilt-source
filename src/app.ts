@@ -1,12 +1,14 @@
 import { ArtworkService } from './artwork.ts';
 import {
   CARD_LAYOUT_VALUES,
+  DEFAULT_CONFIG,
   STATUS_DISPLAY_VALUES,
   validateConfigPatch,
   type AppConfig,
   type CardLayout,
   type StatusDisplay,
 } from './config.ts';
+import { buildDiagnostics, type DiagnosticsReport } from './diagnostics.ts';
 import { UserError } from './errors.ts';
 import { LocalPlayer, type PlaybackSource } from './local/player.ts';
 import type { Log } from './log.ts';
@@ -26,6 +28,7 @@ import { LyricGrouper } from './presence/planner.ts';
 import { PresencePublisher, type PublisherStatus } from './presence/publisher.ts';
 import { DashboardServer, type DashboardAssets } from './server/server.ts';
 import { SpotifyLinkService } from './spotifyLink.ts';
+import { emptyListeningStats, STATS_SCHEMA_VERSION, StatisticsService, type ListeningStats } from './stats.ts';
 import type { Store } from './store.ts';
 import { trackKey } from './track.ts';
 import type {
@@ -85,10 +88,14 @@ export interface LiltAppOptions {
 
 type DesiredUpdate = { kind: 'set'; value: ActivityResult | null } | { kind: 'hold' };
 
+export type ResetScope = 'statistics' | 'logs' | 'everything';
+export const RESET_SCOPES: readonly ResetScope[] = ['statistics', 'logs', 'everything'];
+
 export interface DashboardState {
   version: string;
   dataDir: string;
   logPath: string;
+  statisticsPath: string;
   dashboardUrl: string;
   config: AppConfig;
   spotify: SpotifyStatus;
@@ -110,6 +117,10 @@ export interface DashboardState {
   } | null;
   /** How the status looks for every card layout and member-list status text. */
   discordPreviews: Record<CardLayout, Record<StatusDisplay, DiscordPreview>>;
+  /** Local listening counts, kept in statistics.db in the data folder. */
+  statistics: ListeningStats;
+  /** Live health checks and the newest log lines. */
+  diagnostics: DiagnosticsReport;
 }
 
 /**
@@ -130,6 +141,8 @@ export class LiltApp {
   private readonly lyrics: LyricsService;
   private readonly publisher: PresencePublisher;
   private readonly grouper = new LyricGrouper();
+  /** Opened in start(), once this process owns the dashboard port. */
+  private stats: StatisticsService | null = null;
   private readonly server: DashboardServer;
 
   private config: AppConfig;
@@ -198,6 +211,7 @@ export class LiltApp {
         reconnectDiscord: () => this.reconnectDiscord(),
         testPresence: () => this.testPresence(),
         seekPlayback: (input) => this.seekPlayback(input),
+        resetLocalData: (input) => this.resetLocalData(input),
       },
       { port: options.port ?? resolveDashboardPort(), log: this.log, assets: options.assets },
     );
@@ -211,6 +225,17 @@ export class LiltApp {
     if (this.started) return;
     await this.server.start();
     this.started = true;
+
+    // Statistics open only after the port belongs to this process, so a second
+    // launch that just opens the running dashboard never touches the database.
+    const stats = new StatisticsService({
+      dbPath: this.store.statsPath,
+      log: this.log,
+      now: this.nowEpoch,
+    });
+    stats.setEnabled(this.config.statistics, this.nowEpoch());
+    this.stats = stats;
+    this.store.ensureDataVersion(STATS_SCHEMA_VERSION);
 
     this.tickTimer = setInterval(() => this.tick(), TICK_MS);
     this.bindDiscord();
@@ -230,6 +255,8 @@ export class LiltApp {
     }
     this.player.stop();
     this.clearPlayback();
+    this.stats?.stop(this.nowEpoch());
+    this.stats = null;
 
     // Leave Discord tidy: remove the activity before closing the pipe.
     this.publisher.clearImmediately();
@@ -263,11 +290,75 @@ export class LiltApp {
     const changed = (Object.keys(patch) as Array<keyof AppConfig>).filter((key) => next[key] !== previous[key]);
     if (changed.length > 0) this.log.info(`Settings saved (${changed.join(', ')}).`);
 
+    if (next.statistics !== previous.statistics) {
+      this.stats?.setEnabled(next.statistics, this.nowEpoch());
+      this.log.info(next.statistics ? 'Statistics recording turned on.' : 'Statistics recording turned off.');
+    }
+
     if (next.discordClientId !== previous.discordClientId) {
       this.bindDiscord();
     }
 
     this.tick();
+  }
+
+  /**
+   * Clear local data without uninstalling. "statistics" keeps settings and
+   * logs, "logs" keeps settings and statistics, and "everything" returns Lilt
+   * to a fresh install (default settings, no plays, empty log).
+   */
+  private resetLocalData(input: unknown): void {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new UserError('Send the reset choice as a JSON object.');
+    }
+    const scope = (input as Record<string, unknown>).scope;
+    if (typeof scope !== 'string' || !(RESET_SCOPES as readonly string[]).includes(scope)) {
+      throw new UserError('Choose what to reset: statistics, logs or everything.');
+    }
+    const now = this.nowEpoch();
+    const stats = this.stats;
+    if (!stats) throw new UserError('Lilt is still starting. Try again in a moment.');
+
+    if (scope === 'statistics' || scope === 'everything') {
+      try {
+        stats.clear();
+      } catch (error) {
+        this.log.error('Could not reset listening statistics', error);
+        throw new UserError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'Could not reset listening statistics. Check that the Lilt data folder is writable.',
+        );
+      }
+    }
+
+    if (scope === 'logs' || scope === 'everything') {
+      this.log.clear?.();
+    }
+
+    if (scope === 'everything') {
+      const previous = this.config;
+      const next: AppConfig = { ...DEFAULT_CONFIG };
+      try {
+        this.store.saveConfig(next);
+      } catch (error) {
+        this.log.error('Could not reset settings', error);
+        throw new UserError('Could not reset settings. Check that the Lilt data folder is writable.');
+      }
+      this.config = next;
+      stats.setEnabled(next.statistics, now);
+      this.store.ensureDataVersion(STATS_SCHEMA_VERSION);
+      if (next.discordClientId !== previous.discordClientId) this.bindDiscord();
+      this.log.info('All local data was reset. Settings are back to defaults and statistics are recording again.');
+      this.tick();
+      return;
+    }
+
+    if (scope === 'statistics') {
+      this.log.info('Listening statistics cleared. Settings and logs were kept.');
+      return;
+    }
+    this.log.info('Logs cleared. Settings and statistics were kept.');
   }
 
   private reconnectDiscord(): void {
@@ -346,6 +437,10 @@ export class LiltApp {
   }
 
   private onPlayerUpdate(update: PlayerUpdate): void {
+    // Statistics are updated as playback happens; ads, silence and helper
+    // failures finish the current play before the display state is cleared.
+    this.stats?.observe(update, this.nowEpoch());
+
     if (update.kind !== 'track') {
       if (this.playback) {
         this.log.info(update.kind === 'ad' ? 'Advertisement playing; hiding the status.' : 'Playback stopped.');
@@ -676,12 +771,14 @@ export class LiltApp {
     let nowPlaying: DashboardState['nowPlaying'] = null;
     let previewInput: ActivityInput | null = null;
     let previewExample = true;
+    let lyricsForState: CurrentLyrics | null = null;
     const snapshot = this.playback;
     if (snapshot) {
       const key = trackKey(snapshot.track);
       const track = this.displayTrack(snapshot.track);
       const positionMs = positionAt(snapshot, nowMono);
       const lyrics = this.currentLyrics?.key === key ? this.currentLyrics : null;
+      lyricsForState = lyrics;
       const lyricPositionMs = clampPosition(positionMs - config.lyricDelayMs, track.durationMs);
       const display = lyricDisplayFor(lyrics, track, lyricPositionMs, config.instrumentalText);
       nowPlaying = {
@@ -730,28 +827,51 @@ export class LiltApp {
       discordPreviews[cardLayout] = previewsForLayout;
     }
 
+    const statistics = this.stats?.snapshot() ?? emptyListeningStats();
+    const spotify = { ...this.spotifyStatus };
+    const discord = {
+      configured: Boolean(config.discordClientId),
+      connected: this.discordStatus.connected,
+      user: this.discordStatus.user,
+      error: this.discordStatus.error,
+      rpcError: this.discordRpcError,
+    };
+    const presence = {
+      ...this.publisher.getStatus(),
+      testActive: nowEpoch < this.testUntilEpoch,
+      artworkDeferred: this.artworkDeferred,
+    };
+    const diagnostics = buildDiagnostics({
+      now: nowEpoch,
+      version: APP_VERSION,
+      config,
+      spotify,
+      discord,
+      presence,
+      nowPlaying,
+      lyrics: lyricsForState,
+      absence: this.absence,
+      statistics,
+      recent: this.log.recent?.() ?? [],
+      dataDir: this.store.dir,
+      logPath: this.store.logPath,
+    });
+
     return {
       version: APP_VERSION,
       dataDir: this.store.dir,
       logPath: this.store.logPath,
+      statisticsPath: this.store.statsPath,
       dashboardUrl: this.server.url,
       config,
-      spotify: { ...this.spotifyStatus },
-      discord: {
-        configured: Boolean(config.discordClientId),
-        connected: this.discordStatus.connected,
-        user: this.discordStatus.user,
-        error: this.discordStatus.error,
-        rpcError: this.discordRpcError,
-      },
-      presence: {
-        ...this.publisher.getStatus(),
-        testActive: nowEpoch < this.testUntilEpoch,
-        artworkDeferred: this.artworkDeferred,
-      },
+      spotify,
+      discord,
+      presence,
       absence: this.absence,
       nowPlaying,
       discordPreviews,
+      statistics,
+      diagnostics,
     };
   }
 }

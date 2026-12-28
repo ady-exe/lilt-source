@@ -10,14 +10,23 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
-Version **1.4.4** separates the two things the old status-text presets tied
-together. **Activity card layout** (**Lyric first** or **Song first**) now
-picks which line sits on top of the Discord card, while **Member-list status
-text** (**Song**, **Lyric** or **App name**) independently picks what Discord
-shows after “Listening to…” in server and DM member lists. Every combination is
-possible — for example a song-first card with the lyric in member lists — and
-the dashboard preview updates as soon as either choice changes. Existing
-choices upgrade to the same card they had before.
+Version **1.5.0** adds optional local **Listening statistics** and a live
+**Diagnostics** card to the dashboard, plus **Clear statistics**, **Clear logs**
+and **Reset everything** controls. Statistics live in `statistics.db` (SQLite
+through Node's built-in `node:sqlite`, so there are still no runtime
+dependencies) inside the user's data folder, so they survive restarts and
+replacing `Lilt.exe`. Diagnostics show live checks for Spotify, lyrics,
+Discord, the last status update and statistics, plus the newest log lines.
+Nothing is uploaded, no account is needed, and recording can be switched off.
+
+It keeps 1.4.4's separation of the two things the old status-text presets tied
+together: **Activity card layout** (**Lyric first** or **Song first**) picks
+which line sits on top of the Discord card, while **Member-list status text**
+(**Song**, **Lyric** or **App name**) independently picks what Discord shows
+after “Listening to…” in server and DM member lists (existing choices upgrade
+to the same card they had before). Every combination is possible — for example
+a song-first card with the lyric in member lists — and the dashboard preview
+updates as soon as either choice changes.
 
 It keeps 1.4.3's clickable buttons in the dashboard preview (opening the song's
 Spotify page and the public Lilt page) along with the note that Discord only
@@ -63,7 +72,7 @@ on the same PC with any Spotify account (free is fine).
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `LILT_PORT` | `43820` | Dashboard port. |
-| `LILT_DATA_DIR` | `%APPDATA%\Lilt` | Where `config.json` and `lilt.log` live. |
+| `LILT_DATA_DIR` | `%APPDATA%\Lilt` | Where `config.json`, `statistics.db`, `lilt.log` and `data-version.json` live. |
 | `LILT_NO_OPEN` | unset | Set to `1` to stop Lilt opening the browser on launch. |
 | `CHROME_PATH` | auto-detected | Browser used by `scripts/icon.mjs`. |
 
@@ -73,7 +82,7 @@ on the same PC with any Spotify account (free is fine).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 143 tests in 13 files, no network or real Discord/Spotify needed
+npm test           # 167 tests in 16 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt)
 ```
@@ -96,10 +105,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
    failed browser render reuse an existing `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.4.4`.
+   source repo, e.g. `git tag v1.5.0`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v1.4.4` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.5.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
@@ -315,7 +324,47 @@ megabytes.
    `nextAllowedAt`; `getRecentSends()` feeds the real send history to the
    planner; `clearImmediately()` bypasses any wait once on shutdown so Discord's
    activity is cleared without tearing down an extra queued update.
-7. **Local server** (`src/server/server.ts`) — serves the dashboard and a JSON API
+7. **Local statistics and diagnostics** (`src/stats.ts`, `src/diagnostics.ts`, `src/log.ts`)
+   — `StatisticsService` keeps an open SQLite connection to `statistics.db`
+   and manages its schema with `PRAGMA user_version` (schema 1 creates the
+   `plays` table and indexes). A file from a newer schema is reported and left
+   untouched; a corrupt file can be replaced by "Clear statistics". The same
+   schema number is mirrored in `data-version.json`. Every play is one row
+   (`track_key`, `artist_key`, title, artist, album, duration, started/ended
+   times, listened ms, completed); artist and track totals aggregate over it.
+   A play starts on the first sample for a track while statistics are on,
+   accumulates at most the observed sample interval (`maxObservationGapMs` =
+   3 s, so a stalled helper or sleeping PC cannot add minutes), counts only
+   when the previous sample was playing (paused time and the paused→playing
+   gap add nothing) and treats a jump from the last 20% back to the start as
+   the same song restarting. The row is written at the 5 s minimum, then every
+   10 s, and on pause/skip/stop/track change/shutdown; a play under 5 s is
+   deleted. On launch, rows left open by a crash are closed at their last
+   checkpoint (or dropped if under 5 s).
+   `ListeningStats` is a cached snapshot of totals (time, plays, unique
+   artists/tracks, first/last played), top 5 artists and tracks, a local-day
+   7-day series (rolls over at local midnight) and the 8 newest plays; it
+   refreshes only when a write bumps the revision. The `statistics` config
+   flag (default `true`, so existing configs keep working) toggles recording
+   immediately without losing saved plays.
+   `buildDiagnostics` turns live state into five checks: Spotify desktop
+   (playing/paused, idle, ad break, helper error), Lyrics (loading, synced
+   line count, instrumental, unavailable reason, lookup failure), Discord
+   (not set up, connecting, connected, open Discord, connection problem),
+   Discord status (live/paused, queued behind a rate-limit slot with seconds
+   and window usage, test status, rejected update, waiting for Discord, idle)
+   and Statistics (off/unavailable/count). The report also carries the newest
+   12 `LogEntry` items from `Logger`'s in-memory ring (seeded from the tail of
+   `lilt.log` on launch) and the data/log paths. `Logger` keeps a 200-entry
+   ring, seeds it from an existing log, rotates to `lilt.log.old` past 512 KB
+   on startup, and `clear()` empties both the file and the ring.
+   `POST /api/data/reset` takes `{ "scope": "statistics" | "logs" | "everything" }`:
+   `statistics` clears plays (keeping settings and logs; rebuilding a corrupt
+   database), `logs` empties `lilt.log` (keeping settings and statistics) and
+   `everything` also restores `DEFAULT_CONFIG`, rebinds Discord with the
+   cleared ID, clears logs, writes the confirmation line and re-enables
+   recording. `Store.ensureDataVersion` writes `data-version.json`.
+8. **Local server** (`src/server/server.ts`) — serves the dashboard and a JSON API
    on `127.0.0.1` only. Requests with a foreign `Host` header are rejected
    (DNS-rebinding guard), cross-origin `Origin` headers are refused, POST bodies are
    limited to 32 KB and must be JSON, and the page is served with a strict
@@ -335,13 +384,17 @@ megabytes.
      playback snapshot to the target (`progressMs`, `measuredAt`) and ticks so
      the lyric and Discord progress bar jump immediately without waiting for the
      next SMTC sample.
+   - **Local data:** `POST /api/data/reset` takes `{ "scope": "statistics" | "logs" | "everything" }`
+     (validated by `LiltApp.resetLocalData`) and returns the fresh state.
 
 ### Data folder
 
 | File | Contents |
 | --- | --- |
-| `config.json` | Discord Application ID and preferences, including `cardLayout` (`lyric` \| `song`, default `lyric`) and `statusDisplay` (`song` \| `lyric` \| `app`, default `lyric`; legacy `details`/`state`/`name` are migrated on load to `song`/`lyric`/`app`, and configs without a layout keep the pre-1.4.4 card for their status choice). Safe to edit or delete while Lilt is stopped. |
-| `lilt.log` | Local plain-text diagnostic log; rotates to `lilt.log.old` past 512 KB. It records startup messages, the songs Lilt sees (`Now playing: artist — title`), play/pause and lookup results, so it can amount to a local listening history. It is never uploaded and can be deleted while Lilt is stopped. |
+| `config.json` | Discord Application ID and preferences, including `cardLayout` (`lyric` \| `song`, default `lyric`), `statusDisplay` (`song` \| `lyric` \| `app`, default `lyric`; legacy `details`/`state`/`name` are migrated on load to `song`/`lyric`/`app`, and configs without a layout keep the pre-1.4.4 card for their status choice) and `statistics` (`true` by default; `false` stops recording new plays). Safe to edit or delete while Lilt is stopped. |
+| `statistics.db` | Optional local listening statistics: SQLite schema 1 (`plays` rows with track/artist keys, title, artist, album, duration, start/end time, listened ms and a completed flag). Written continuously, so it survives crashes, restarts and replacing `Lilt.exe`. Off means no new rows; `statistics` in the config holds the switch. Never uploaded. Delete while Lilt is stopped (or use Clear statistics) to reset. |
+| `data-version.json` | `{ "statisticsSchema": 1 }` — a small marker of the data format written for future upgrades. A newer `statistics.db` schema (from a newer Lilt) is reported in Diagnostics and left untouched instead of being overwritten. |
+| `lilt.log` | Local plain-text diagnostic log; rotates to `lilt.log.old` past 512 KB. It records startup messages, the songs Lilt sees (`Now playing: artist — title`), play/pause, lookup results and settings changes, so it can amount to a local listening history. The dashboard's Diagnostics card shows the newest lines. It is never uploaded and can be deleted while Lilt is stopped (or emptied with Clear logs). |
 | `secrets.json` | **No longer used.** Lilt 1.0 stored Spotify tokens here; `Store` deletes any leftover file on launch. |
 
 ### Dashboard API
@@ -350,9 +403,10 @@ megabytes.
 | --- | --- |
 | `GET /` | Dashboard page. |
 | `GET /api/health` | Identity check: `{ "app": "lilt", "version": "..." }`. Used when the dashboard port is already taken. |
-| `GET /api/state` | Full dashboard state (`version`, `config`, `spotify: { detected, error }`, `discord`, `presence` including `minIntervalMs`, `nextAllowedAt` and `artworkDeferred`, `absence`, `nowPlaying` with the resolved track URL, `discordPreviews` for all three status modes). Never includes secrets. |
-| `POST /api/config` | Validate and apply a partial settings patch; reconnect Discord when its ID changes. |
+| `GET /api/state` | Full dashboard state (`version`, `dataDir`, `logPath`, `statisticsPath`, `config`, `spotify: { detected, error }`, `discord`, `presence` including `minIntervalMs`, `nextAllowedAt` and `artworkDeferred`, `absence`, `nowPlaying` with the resolved track URL, `discordPreviews[cardLayout][statusDisplay]` for all six combinations, `statistics` from `statistics.db` and `diagnostics` checks plus the newest log lines). Never includes secrets. |
+| `POST /api/config` | Validate and apply a partial settings patch; reconnect Discord when its ID changes and toggle statistics recording when `statistics` changes. |
 | `POST /api/playback/seek` | Jump to `positionMs` in the current track; returns the updated state. |
+| `POST /api/data/reset` | `{ "scope": "statistics" \| "logs" \| "everything" }`: clear saved plays, empty the log, or both plus default settings; returns the updated state. |
 | `POST /api/presence/test` | Show a "listening to Lilt" test activity for 8 s. |
 | `POST /api/discord/reconnect` | Drop and re-open the Discord pipe. |
 
@@ -361,15 +415,17 @@ megabytes.
 | Path | What it does |
 | --- | --- |
 | `src/main.ts` | Entry point: data folder, logger, bundles the UI files as text, starts `LiltApp`, opens the browser, probes a busy port to tell a running Lilt from another program (opening it only when Lilt answers, otherwise exiting with `LILT_PORT` guidance) and handles shutdown. |
-| `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric, artwork and Spotify page loading/hold/retry rules, computes the three dashboard previews (live or example, with the resolved track page), defers artwork-only updates, validates seeks/optimistic updates, and the backend methods. |
+| `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric, artwork and Spotify page loading/hold/retry rules, computes the six dashboard previews (live or example, with the resolved track page), feeds playback samples to statistics, builds diagnostics, defers artwork-only updates, validates seeks/optimistic updates, resets local data and exposes the backend methods. |
 | `src/local/smtc.ts` | Embedded PowerShell SMTC polling and one-shot seek scripts, JSON line parsers (`parseSmtcLine`, `parseSmtcSeekLine`), sample → `PlayerUpdate` mapping (`updateFromSample`), initial Spotify search URL builder. |
 | `src/local/player.ts` | `SmtcProcess` (polling helper spawn/restart, active-seek cancellation, one-shot seek), `LocalPlayer` (transport-delay stamping, status, seek delegation), `PlaybackSource` interface for tests. |
 | `src/artwork.ts` | Deezer + iTunes Search API lookup, strict `pickDeezerArtwork`/`pickArtwork` matchers (their `titleMatchTier`/`artistMatches` helpers are shared with the Spotify page lookup), `ArtworkService` LRU cache. |
 | `src/spotifyLink.ts` | Keyless Spotify track page lookup: strict `pickDeezerTrack` match on Deezer, BiniLink ISRC / Deezer ID resolution (`pickSpotifyTrackId`, `lookupSpotifyTrackUrl`), `SpotifyLinkService` LRU cache. |
 | `src/types.ts` | Shared types: `Track`, `PlaybackSnapshot`, `PlayerUpdate`, `SpotifyStatus`, `DiscordStatus`, lyrics results. |
-| `src/config.ts` | Defaults, `normalizeConfig` (with legacy `details`/`state`/`name` status-display migration), `validateConfigPatch`, `STATUS_DISPLAY_VALUES`/`StatusDisplay`, display strings. Ignores legacy `spotifyClientId`. |
-| `src/store.ts` | Atomic JSON reads/writes for config, log path, platform data folders; deletes legacy `secrets.json`. |
-| `src/log.ts` | Console + rotating file logger (`silentLog` for tests). The file is local only and holds track titles/lookup results, so it doubles as a listening history. |
+| `src/config.ts` | Defaults, `normalizeConfig` (with legacy `details`/`state`/`name` status-display migration), `validateConfigPatch`, `STATUS_DISPLAY_VALUES`/`StatusDisplay`, `CARD_LAYOUT_VALUES`/`CardLayout`, the `statistics` flag, display strings. Ignores legacy `spotifyClientId`. |
+| `src/store.ts` | Atomic JSON reads/writes for config and `data-version.json`, paths for the log and SQLite statistics, platform data folders, `ensureDataVersion`; deletes legacy `secrets.json`. |
+| `src/log.ts` | Console + rotating file logger with a 200-entry in-memory ring (`recent`, `clear`; `silentLog` for tests). The file is local only and holds track titles/lookup results, so it doubles as a listening history. |
+| `src/stats.ts` | `StatisticsService`: SQLite (`node:sqlite`) schema/migration and `user_version` checks, play session tracking (5 s minimum, 10 s checkpoints, gap cap, pause handling, restart detection), crash recovery, clear/repair, cached `ListeningStats` snapshot (totals, top 5 artists/tracks, local 7-day series, 8 recent plays). |
+| `src/diagnostics.ts` | Pure `buildDiagnostics` builder turning live state into the five checks (`spotify`, `lyrics`, `discord`, `presence`, `statistics`) and the recent-log report; `formatListeningTime`. |
 | `src/nowPlaying.ts` | `clampPosition`, `positionAt`, and converting `CurrentLyrics` into what the user sees. |
 | `src/track.ts` | Stable track key (`kind:id:durationMs`). |
 | `src/lyrics/lrc.ts` | LRC parser and `findActiveLine` binary search. |
@@ -379,16 +435,16 @@ megabytes.
 | `src/presence/planner.ts` | Lyric units, line joining, look-ahead block planning (beam search over Discord's update window and four-second gap, one-line text limit) and `LyricGrouper` cache. |
 | `src/presence/publisher.ts` | Rate-limited (five per 20.1 s, four-second minimum spacing via `earliestAllowedSendAt`), deduping, latest-wins activity publisher (safety net for the planner) and recent-send history. |
 | `src/presence/discord.ts` | Discord IPC client: framing, pipe discovery, handshake, reconnect. |
-| `src/server/server.ts` | HTTP server, routing, validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt` for busy-port checks. |
+| `src/server/server.ts` | HTTP server, routing (including `/api/data/reset`), validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt` for busy-port checks. |
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
-| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: now playing card with seek slider, separate activity card layout and member-list status text pickers with a live preview of all six combinations, connection and preference forms. |
+| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: now playing card with seek slider, connection and preference forms, separate activity card layout and member-list status text pickers with a live preview of all six combinations, Diagnostics card (checks, recent log, local paths, reset buttons), and the Listening statistics card (recording switch, tiles, top artists/songs, 7-day bars, recent history). |
 | `assets/icon.svg` | App icon / logo source. |
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |
 | `scripts/package.mjs` | Produces `dist/Lilt.exe` and checksums. |
-| `test/*.test.ts` | Unit + integration tests (`app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump, previews, statusDisplay persistence and Spotify page resolution; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window and four-second gap; `publisher.test.ts` covers both limits and timer behaviour; `spotifyLink.test.ts` covers the Deezer match, BiniLink fallbacks and service caching; `rateLimit.test.ts` simulates mid-song artwork arrivals through the real grouper, publisher and activity builder to prove deferral causes no lyric wait, spacing or window overflow). |
+| `test/*.test.ts` | Unit + integration tests (`app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump, previews, statusDisplay persistence, Spotify page resolution, statistics recording/toggling, diagnostics and the three reset scopes; `stats.test.ts` covers play counting, checkpoints, pause/restart rules, crash recovery, day rollover, clear/repair and newer-schema protection; `diagnostics.test.ts` covers every check tone and wording; `log.test.ts` covers the ring, seeding, rotation and clear; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window and four-second gap; `publisher.test.ts` covers both limits and timer behaviour; `spotifyLink.test.ts` covers the Deezer match, BiniLink fallbacks and service caching; `rateLimit.test.ts` simulates mid-song artwork arrivals through the real grouper, publisher and activity builder to prove deferral causes no lyric wait, spacing or window overflow). |
 | `docs/` | Screenshots used by the public README and guide. |
 
 ## Design notes
@@ -397,9 +453,9 @@ megabytes.
   Node 24 strips types natively, so the code sticks to erasable syntax (no enums,
   no parameter properties, explicit `.ts` imports, `import type` for types).
 - **Zero runtime dependencies.** Everything (HTTP server, SMTC helper launcher,
-  LRC parsing, Discord IPC, logging) uses Node built-ins and Windows PowerShell.
-  Dev dependencies are only the bundler, packager, type definitions and
-  `typescript`.
+  LRC parsing, Discord IPC, logging, local SQLite statistics through
+  `node:sqlite`) uses Node built-ins and Windows PowerShell. Dev dependencies
+  are only the bundler, packager, type definitions and `typescript`.
 - **Assets as text.** `src/main.ts` imports the HTML, CSS, dashboard script and
   logo as strings (esbuild `text` loader). `server.ts` just serves the
   `DashboardAssets` it is given, which keeps it testable under plain Node and
@@ -432,6 +488,14 @@ megabytes.
   unchanged. A successful seek jumps the snapshot and lyric immediately.
 - **No secrets in the browser.** The dashboard receives status booleans and
   errors, never credentials. State-changing routes are same-origin POSTs only.
+- **Local data belongs to the user.** Everything Lilt saves sits in one folder
+  (`LILT_DATA_DIR` or `%APPDATA%\Lilt`); replacing `Lilt.exe` never touches it.
+  Statistics are plain SQLite with a `user_version` schema and a
+  `data-version.json` marker, written as playback happens so a crash loses at
+  most a few seconds of the current song. Recording can be switched off, and
+  reset is scoped so statistics or logs can be cleared without losing settings,
+  or everything can be reset for a fresh start. There is no account, cloud sync
+  or analytics.
 - **Local playback has no account surface.** There is no Spotify token, OAuth
   flow, Client ID or login page to leak, expire or revoke. The helper only reads
   the media session Windows exposes to the current user.

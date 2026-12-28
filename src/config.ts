@@ -38,6 +38,8 @@ export interface AppConfig {
   statusDisplay: StatusDisplay;
   /** Which content sits on top of the activity card: the lyric or the song. */
   cardLayout: CardLayout;
+  /** Keep local listening statistics in the data folder. Off means nothing is recorded. */
+  statistics: boolean;
 }
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -49,6 +51,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   lyricDelayMs: 0,
   statusDisplay: DEFAULT_STATUS_DISPLAY,
   cardLayout: DEFAULT_CARD_LAYOUT,
+  statistics: true,
 };
 
 function isStatusDisplay(value: unknown): value is StatusDisplay {
@@ -119,6 +122,7 @@ export function normalizeConfig(raw: unknown): AppConfig {
     lyricDelayMs: clamp(delay, LYRIC_DELAY_MIN, LYRIC_DELAY_MAX),
     statusDisplay,
     cardLayout: migrateCardLayout(raw.cardLayout, statusDisplay),
+    statistics: typeof raw.statistics === 'boolean' ? raw.statistics : DEFAULT_CONFIG.statistics,
   };
 }
 
@@ -139,7 +143,7 @@ export function validateConfigPatch(input: unknown): Partial<AppConfig> {
     patch.discordClientId = value;
   }
 
-  for (const key of ['showWhenPaused', 'listenButton', 'links'] as const) {
+  for (const key of ['showWhenPaused', 'listenButton', 'links', 'statistics'] as const) {
     if (key in input) {
       if (typeof input[key] !== 'boolean') throw new UserError(`${key} must be true or false.`);
       patch[key] = input[key];

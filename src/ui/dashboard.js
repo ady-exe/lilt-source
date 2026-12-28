@@ -68,6 +68,35 @@
     miniState: byId('mini-state'),
     miniProgress: byId('mini-progress'),
     miniButtons: byId('mini-buttons'),
+    // Statistics
+    prefStatistics: byId('pref-statistics'),
+    statsNote: byId('stats-note'),
+    statsGrid: byId('stats-grid'),
+    statTime: byId('stat-time'),
+    statPlays: byId('stat-plays'),
+    statArtists: byId('stat-artists'),
+    statTracks: byId('stat-tracks'),
+    statsSince: byId('stats-since'),
+    statsEmpty: byId('stats-empty'),
+    statsCols: byId('stats-cols'),
+    statsArtistsList: byId('stats-artists-list'),
+    statsTracksList: byId('stats-tracks-list'),
+    statsWeekWrap: byId('stats-week-wrap'),
+    statsWeek: byId('stats-week'),
+    statsHistoryWrap: byId('stats-history-wrap'),
+    statsHistory: byId('stats-history'),
+    // Diagnostics and local data
+    diagChecks: byId('diag-checks'),
+    diagLog: byId('diag-log'),
+    diagCount: byId('diag-count'),
+    diagRecent: byId('diag-recent'),
+    dataDir: byId('data-dir'),
+    logPath: byId('log-path'),
+    statsPath: byId('stats-path'),
+    resetStatistics: byId('reset-statistics'),
+    clearLogs: byId('clear-logs'),
+    resetEverything: byId('reset-everything'),
+    resetHint: byId('reset-hint'),
   };
 
   var state = null;
@@ -78,6 +107,13 @@
 
   var connectionsDirty = false;
   var preferencesDirty = false;
+
+  // Keys for the large sections so they are only rebuilt when their content changes.
+  var statsKey = '';
+  var diagKey = '';
+  var statsToggleBusy = false;
+  var resetHintIdle = '';
+  var resetTimers = {};
 
   // What is currently on screen, so we only touch the DOM when something changes.
   var shown = {
@@ -678,6 +714,377 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Rendering: listening statistics
+  // ---------------------------------------------------------------------------
+
+  function formatDuration(ms) {
+    var totalSeconds = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+    if (totalSeconds < 60) return totalSeconds + ' s';
+    var totalMinutes = Math.round(totalSeconds / 60);
+    if (totalMinutes < 60) return totalMinutes + ' min';
+    var hours = Math.floor(totalMinutes / 60);
+    var minutes = totalMinutes % 60;
+    return minutes > 0 ? hours + ' h ' + minutes + ' min' : hours + ' h';
+  }
+
+  function formatCount(value) {
+    return (Number(value) || 0).toLocaleString();
+  }
+
+  function clockTimeText(epochMs) {
+    var date = new Date(Number(epochMs) || 0);
+    if (!Number.isFinite(date.getTime()) || date.getTime() <= 0) return '';
+    return (
+      String(date.getHours()).padStart(2, '0') +
+      ':' +
+      String(date.getMinutes()).padStart(2, '0') +
+      ':' +
+      String(date.getSeconds()).padStart(2, '0')
+    );
+  }
+
+  function localDayKey(epochMs) {
+    var date = new Date(epochMs);
+    return (
+      date.getFullYear() +
+      '-' +
+      String(date.getMonth() + 1).padStart(2, '0') +
+      '-' +
+      String(date.getDate()).padStart(2, '0')
+    );
+  }
+
+  function parseDayKey(key) {
+    var parts = String(key || '').split('-');
+    return new Date(Number(parts[0]) || 1970, (Number(parts[1]) || 1) - 1, Number(parts[2]) || 1);
+  }
+
+  function formatWhen(epochMs) {
+    var value = Number(epochMs) || 0;
+    if (value <= 0) return '';
+    var date = new Date(value);
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var yesterday = new Date(today.getTime());
+    yesterday.setDate(yesterday.getDate() - 1);
+    var day = new Date(date.getTime());
+    day.setHours(0, 0, 0, 0);
+    var time = String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+    if (day.getTime() === today.getTime()) return 'Today ' + time;
+    if (day.getTime() === yesterday.getTime()) return 'Yesterday ' + time;
+    var opts = { month: 'short', day: 'numeric' };
+    if (date.getFullYear() !== today.getFullYear()) opts.year = 'numeric';
+    return date.toLocaleDateString(undefined, opts) + ', ' + time;
+  }
+
+  function statsNote(statistics) {
+    if (!statistics.available) {
+      return {
+        text: statistics.error || 'Statistics are unavailable right now.',
+        tone: 'bad',
+      };
+    }
+    if (!statistics.enabled) {
+      return {
+        text: 'Recording is off. Saved plays are kept and still shown below; new plays are not counted.',
+        tone: '',
+      };
+    }
+    if (!statistics.totalPlays) {
+      return {
+        text: 'Recording is on. A song counts once it has played for five seconds.',
+        tone: 'ok',
+      };
+    }
+    return {
+      text: 'Recording to statistics.db on this PC. ' + formatDuration(statistics.totalListenedMs) + ' listened so far.',
+      tone: 'ok',
+    };
+  }
+
+  function rankRow(kind, index, item) {
+    var li = document.createElement('li');
+    li.className = 'rank-item';
+
+    var num = document.createElement('span');
+    num.className = 'rank-num';
+    num.textContent = String(index + 1);
+
+    var copy = document.createElement('span');
+    copy.className = 'rank-copy';
+    var name = document.createElement('span');
+    name.className = 'rank-name';
+    name.textContent = kind === 'artist' ? item.name : item.title;
+    name.title = name.textContent;
+    copy.appendChild(name);
+    if (kind === 'track') {
+      var sub = document.createElement('span');
+      sub.className = 'rank-sub';
+      sub.textContent = item.artist;
+      sub.title = item.artist;
+      copy.appendChild(sub);
+    }
+
+    var meta = document.createElement('span');
+    meta.className = 'rank-meta';
+    var plays = document.createElement('b');
+    var count = Number(item.plays) || 0;
+    plays.textContent = count + (count === 1 ? ' play' : ' plays');
+    meta.appendChild(plays);
+    meta.appendChild(document.createTextNode(formatDuration(item.listenedMs)));
+
+    li.appendChild(num);
+    li.appendChild(copy);
+    li.appendChild(meta);
+    return li;
+  }
+
+  function renderRankList(container, kind, items) {
+    container.textContent = '';
+    var list = Array.isArray(items) ? items : [];
+    for (var i = 0; i < list.length; i++) container.appendChild(rankRow(kind, i, list[i]));
+  }
+
+  function renderWeekChart(days) {
+    var container = el.statsWeek;
+    container.textContent = '';
+    var list = Array.isArray(days) ? days : [];
+    var max = 0;
+    for (var i = 0; i < list.length; i++) {
+      max = Math.max(max, Number(list[i].listenedMs) || 0);
+    }
+    var todayKey = localDayKey(Date.now());
+    var summary = [];
+
+    for (var index = 0; index < list.length; index++) {
+      var day = list[index];
+      var ms = Math.max(0, Number(day.listenedMs) || 0);
+      var plays = Number(day.plays) || 0;
+      var date = parseDayKey(day.date);
+      var isToday = day.date === todayKey;
+      var short = date.toLocaleDateString(undefined, { weekday: 'short' });
+      var long = date.toLocaleDateString(undefined, { weekday: 'long' });
+
+      var col = document.createElement('div');
+      col.className = 'week-col';
+      col.dataset.today = isToday ? 'true' : 'false';
+      col.dataset.zero = ms > 0 ? 'false' : 'true';
+      col.title =
+        long +
+        ': ' +
+        (ms > 0
+          ? formatDuration(ms) + ' · ' + plays + (plays === 1 ? ' play' : ' plays')
+          : 'nothing listened');
+
+      var bar = document.createElement('div');
+      bar.className = 'week-bar';
+      var fill = document.createElement('div');
+      fill.className = 'week-fill';
+      fill.style.height = ms > 0 && max > 0 ? Math.max(3, Math.round((ms / max) * 100)) + '%' : '0%';
+      bar.appendChild(fill);
+
+      var label = document.createElement('span');
+      label.className = 'week-label';
+      label.textContent = isToday ? 'Today' : short;
+
+      col.appendChild(bar);
+      col.appendChild(label);
+      container.appendChild(col);
+      summary.push((isToday ? 'Today' : short) + ' ' + (ms > 0 ? formatDuration(ms) : 'nothing'));
+    }
+    container.setAttribute(
+      'aria-label',
+      'Listening time per day over the last seven days: ' + summary.join(', ') + '.',
+    );
+  }
+
+  function renderHistory(entries) {
+    var container = el.statsHistory;
+    container.textContent = '';
+    var list = Array.isArray(entries) ? entries : [];
+    for (var i = 0; i < list.length; i++) {
+      var entry = list[i];
+      var li = document.createElement('li');
+      li.className = 'history-item';
+
+      var copy = document.createElement('span');
+      copy.className = 'history-copy';
+      var title = document.createElement('span');
+      title.className = 'history-title';
+      title.textContent = entry.title;
+      title.title = entry.title;
+      var artist = document.createElement('span');
+      artist.className = 'history-artist';
+      artist.textContent = entry.artist;
+      artist.title = entry.artist;
+      copy.appendChild(title);
+      copy.appendChild(artist);
+
+      var meta = document.createElement('span');
+      meta.className = 'history-meta';
+      var when = document.createElement('span');
+      when.className = 'history-when';
+      when.textContent = formatWhen(entry.startedAt);
+      var length = document.createElement('span');
+      length.className = 'history-length';
+      length.textContent = formatDuration(entry.listenedMs) + (entry.completed ? ' · finished' : '');
+      length.title = entry.completed ? 'Played almost to the end' : 'Played partially';
+      meta.appendChild(when);
+      meta.appendChild(length);
+
+      li.appendChild(copy);
+      li.appendChild(meta);
+      container.appendChild(li);
+    }
+  }
+
+  function renderStatistics() {
+    if (!state || !state.statistics) return;
+    var statistics = state.statistics;
+    var enabled = Boolean(state.config.statistics);
+    if (!statsToggleBusy) el.prefStatistics.checked = enabled;
+
+    var note = statsNote(statistics);
+    if (el.statsNote.textContent !== note.text) el.statsNote.textContent = note.text;
+    el.statsNote.dataset.tone = note.tone;
+
+    var key = JSON.stringify([statistics, enabled]);
+    if (key === statsKey) return;
+    statsKey = key;
+
+    var hasPlays = Boolean(statistics.available) && statistics.totalPlays > 0;
+    el.statsGrid.hidden = !hasPlays;
+    el.statsCols.hidden = !hasPlays;
+    el.statsWeekWrap.hidden = !hasPlays;
+    el.statsHistoryWrap.hidden = !hasPlays;
+    el.statsSince.hidden = !hasPlays;
+    el.statsEmpty.hidden = hasPlays;
+
+    if (!hasPlays) {
+      el.statsEmpty.dataset.tone = statistics.available ? '' : 'bad';
+      el.statsEmpty.textContent = !statistics.available
+        ? statistics.error || 'Statistics are unavailable right now.'
+        : statistics.enabled
+          ? 'Nothing recorded yet. Play a song in the Spotify desktop app for at least five seconds and it will show up here.'
+          : 'Recording is off, so nothing new is saved. Saved plays, if any, will appear here when you turn it back on.';
+      return;
+    }
+
+    el.statTime.textContent = formatDuration(statistics.totalListenedMs);
+    el.statPlays.textContent = formatCount(statistics.totalPlays);
+    el.statArtists.textContent = formatCount(statistics.uniqueArtists);
+    el.statTracks.textContent = formatCount(statistics.uniqueTracks);
+
+    var since = 'Counting since ' + formatWhen(statistics.firstPlayedAt) + '.';
+    if (statistics.lastPlayedAt) since += ' Last play ' + formatWhen(statistics.lastPlayedAt) + '.';
+    el.statsSince.textContent = since;
+
+    renderRankList(el.statsArtistsList, 'artist', statistics.topArtists);
+    renderRankList(el.statsTracksList, 'track', statistics.topTracks);
+    renderWeekChart(statistics.last7Days);
+    renderHistory(statistics.history);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering: diagnostics and local data
+  // ---------------------------------------------------------------------------
+
+  function renderDiagnostics() {
+    if (!state || !state.diagnostics) return;
+    var diagnostics = state.diagnostics;
+    var key = JSON.stringify({
+      checks: diagnostics.checks,
+      recent: diagnostics.recent,
+      dataDir: diagnostics.dataDir,
+      logPath: diagnostics.logPath,
+      statisticsPath: state.statisticsPath || '',
+    });
+    if (key === diagKey) return;
+    diagKey = key;
+
+    el.diagChecks.textContent = '';
+    var checks = Array.isArray(diagnostics.checks) ? diagnostics.checks : [];
+    for (var i = 0; i < checks.length; i++) {
+      var check = checks[i];
+      var li = document.createElement('li');
+      li.className = 'check';
+      li.dataset.tone = check.tone || 'idle';
+
+      var dot = document.createElement('span');
+      dot.className = 'check-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      var copy = document.createElement('div');
+      copy.className = 'check-copy';
+      var head = document.createElement('div');
+      head.className = 'check-head';
+      var label = document.createElement('span');
+      label.className = 'check-label';
+      label.textContent = check.label || '';
+      var headline = document.createElement('span');
+      headline.className = 'check-headline';
+      headline.textContent = check.headline || '';
+      head.appendChild(label);
+      head.appendChild(headline);
+      var detail = document.createElement('p');
+      detail.className = 'check-detail';
+      detail.textContent = check.detail || '';
+      copy.appendChild(head);
+      copy.appendChild(detail);
+
+      li.appendChild(dot);
+      li.appendChild(copy);
+      el.diagChecks.appendChild(li);
+    }
+
+    el.diagRecent.textContent = '';
+    var recent = Array.isArray(diagnostics.recent) ? diagnostics.recent : [];
+    el.diagCount.textContent = recent.length > 0 ? '(' + recent.length + ')' : '';
+    if (recent.length === 0) {
+      var empty = document.createElement('li');
+      empty.className = 'log-empty';
+      empty.textContent = 'No log lines yet.';
+      el.diagRecent.appendChild(empty);
+    } else {
+      for (var index = 0; index < recent.length; index++) {
+        var entry = recent[index];
+        var row = document.createElement('li');
+        row.className = 'log-line';
+        row.dataset.level = entry.level || 'info';
+
+        var time = document.createElement('span');
+        time.className = 'log-time';
+        time.textContent = clockTimeText(entry.at);
+
+        var level = document.createElement('span');
+        level.className = 'log-level';
+        level.textContent = String(entry.level || 'info').toUpperCase();
+
+        var message = document.createElement('span');
+        message.className = 'log-message';
+        message.textContent = entry.message || '';
+
+        row.appendChild(time);
+        row.appendChild(level);
+        row.appendChild(message);
+        el.diagRecent.appendChild(row);
+      }
+    }
+
+    var paths = [
+      [el.dataDir, diagnostics.dataDir || ''],
+      [el.logPath, diagnostics.logPath || ''],
+      [el.statsPath, state.statisticsPath || ''],
+    ];
+    for (var p = 0; p < paths.length; p++) {
+      var node = paths[p][0];
+      var value = paths[p][1];
+      if (node.textContent !== value) node.textContent = value;
+      node.title = value;
+    }
+  }
+
   function render() {
     if (!state) return;
     renderPills();
@@ -687,6 +1094,8 @@
     renderSpotifyNote();
     renderNow();
     renderPresenceNote();
+    renderStatistics();
+    renderDiagnostics();
     if (el.version.textContent !== state.version) el.version.textContent = state.version;
   }
 
@@ -926,9 +1335,139 @@
       });
   }
 
+  function handleStatisticsToggle() {
+    if (statsToggleBusy) return;
+    var wanted = el.prefStatistics.checked;
+    statsToggleBusy = true;
+    el.prefStatistics.disabled = true;
+    post('/api/config', { statistics: wanted })
+      .then(function (result) {
+        statsToggleBusy = false;
+        el.prefStatistics.disabled = false;
+        statsKey = '';
+        receive(result);
+        showToast(
+          wanted
+            ? 'Listening statistics on. New plays are saved on this PC.'
+            : 'Listening statistics off. Saved plays are kept.',
+          'ok',
+        );
+      })
+      .catch(function (error) {
+        statsToggleBusy = false;
+        el.prefStatistics.disabled = false;
+        el.prefStatistics.checked = Boolean(state && state.config.statistics);
+        showToast(error.message, 'error');
+      });
+  }
+
+  var resetSpecs = {
+    'reset-statistics': {
+      scope: 'statistics',
+      idle: 'Clear statistics',
+      confirmLabel: 'Click again to clear',
+      busy: 'Clearing…',
+      confirmHint:
+        'This deletes all saved listening statistics. Your settings and logs stay. Click the button again to confirm.',
+      done: 'Statistics cleared. Settings and logs were kept.',
+    },
+    'clear-logs': {
+      scope: 'logs',
+      idle: 'Clear logs',
+      confirmLabel: 'Click again to clear',
+      busy: 'Clearing…',
+      confirmHint:
+        'This empties the local log file. Your settings and statistics stay. Click the button again to confirm.',
+      done: 'Logs cleared. Settings and statistics were kept.',
+    },
+    'reset-everything': {
+      scope: 'everything',
+      idle: 'Reset everything…',
+      confirmLabel: 'Click again to reset all',
+      busy: 'Resetting…',
+      confirmHint:
+        'This resets every setting, clears all saved plays and empties the log. Click the button again to confirm.',
+      done: 'Everything reset. Settings are back to defaults.',
+    },
+  };
+
+  function resetButtonFor(id) {
+    if (id === 'reset-statistics') return el.resetStatistics;
+    if (id === 'clear-logs') return el.clearLogs;
+    return el.resetEverything;
+  }
+
+  function disarmReset(id) {
+    var spec = resetSpecs[id];
+    var button = resetButtonFor(id);
+    window.clearTimeout(resetTimers[id]);
+    resetTimers[id] = 0;
+    if (!spec || !button || button.dataset.busy === '1') return;
+    button.dataset.confirm = '0';
+    button.textContent = spec.idle;
+    el.resetHint.textContent = resetHintIdle;
+    el.resetHint.dataset.tone = '';
+  }
+
+  function handleResetClick(event) {
+    var button = event.currentTarget;
+    var id = button.id;
+    var spec = resetSpecs[id];
+    if (!spec || button.dataset.busy === '1') return;
+
+    if (button.dataset.confirm !== '1') {
+      for (var otherId in resetSpecs) {
+        if (otherId !== id && resetButtonFor(otherId).dataset.confirm === '1') disarmReset(otherId);
+      }
+      button.dataset.confirm = '1';
+      button.textContent = spec.confirmLabel;
+      el.resetHint.textContent = spec.confirmHint;
+      el.resetHint.dataset.tone = 'warn';
+      resetTimers[id] = window.setTimeout(function () {
+        disarmReset(id);
+      }, 6000);
+      return;
+    }
+
+    window.clearTimeout(resetTimers[id]);
+    resetTimers[id] = 0;
+    button.dataset.confirm = '0';
+    button.dataset.busy = '1';
+    button.disabled = true;
+    button.textContent = spec.busy;
+    el.resetHint.textContent = resetHintIdle;
+    el.resetHint.dataset.tone = '';
+
+    post('/api/data/reset', { scope: spec.scope })
+      .then(function (result) {
+        if (spec.scope === 'everything') {
+          preferencesDirty = false;
+          connectionsDirty = false;
+        }
+        statsKey = '';
+        diagKey = '';
+        receive(result);
+        showToast(spec.done, 'ok');
+      })
+      .catch(function (error) {
+        showToast(error.message, 'error');
+      })
+      .then(function () {
+        button.dataset.busy = '0';
+        button.disabled = false;
+        button.textContent = spec.idle;
+      });
+  }
+
   // ---------------------------------------------------------------------------
   // Wiring
   // ---------------------------------------------------------------------------
+
+  resetHintIdle = el.resetHint.textContent;
+  el.prefStatistics.addEventListener('change', handleStatisticsToggle);
+  el.resetStatistics.addEventListener('click', handleResetClick);
+  el.clearLogs.addEventListener('click', handleResetClick);
+  el.resetEverything.addEventListener('click', handleResetClick);
 
   el.connectionsForm.addEventListener('submit', handleConnectionsSubmit);
   el.discordId.addEventListener('input', function () {
