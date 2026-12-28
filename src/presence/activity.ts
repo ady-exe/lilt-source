@@ -81,8 +81,13 @@ export interface DiscordPreview {
   state: string;
   artworkUrl: string | null;
   progress: boolean;
-  /** Button labels Discord shows under the activity, in order. */
-  buttons: string[];
+  /**
+   * Buttons shown under the activity, in order. Discord only shows these to
+   * other users viewing the profile, never to the account that owns the
+   * activity; the dashboard preview makes them real links so they can be
+   * checked locally.
+   */
+  buttons: Array<{ label: string; url: string }>;
   /** True when this preview was built from a sample track instead of playback. */
   example: boolean;
 }
@@ -199,7 +204,7 @@ export function previewActivity(
     state: payload.state,
     artworkUrl: payload.assets?.large_image ?? null,
     progress: payload.timestamps !== undefined,
-    buttons: (payload.buttons ?? []).map((button) => button.label),
+    buttons: (payload.buttons ?? []).map((button) => ({ label: button.label, url: button.url })),
     example: options.example ?? false,
   };
 }

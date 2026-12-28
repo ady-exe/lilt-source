@@ -222,9 +222,11 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(idlePreviews.app.details, idlePreviews.lyric.details, 'app mode shares the lyric-first card');
   assert.equal(idlePreviews.app.state, idlePreviews.lyric.state);
   assert.equal(idlePreviews.app.statusLine, 'Lilt');
+  const sampleTrackUrl = 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b';
+  const githubButton = { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' };
   for (const preview of Object.values(idlePreviews)) {
     assert.equal(preview.progress, true);
-    assert.deepEqual(preview.buttons, ['Listen on Spotify', 'View in GitHub']);
+    assert.deepEqual(preview.buttons, [{ label: 'Listen on Spotify', url: sampleTrackUrl }, githubButton]);
     assert.match(preview.artworkUrl ?? '', /^https:\/\//);
   }
 
@@ -336,7 +338,13 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(livePreviews.app.statusLine, 'Lilt');
   assert.equal(livePreviews.lyric.artworkUrl, 'https://img.test/cover/600x600bb.jpg');
   assert.equal(livePreviews.lyric.progress, true);
-  assert.deepEqual(livePreviews.lyric.buttons, ['Listen on Spotify', 'View in GitHub']);
+  assert.deepEqual(livePreviews.lyric.buttons, [
+    {
+      label: 'Listen on Spotify',
+      url: `https://open.spotify.com/search/${encodeURIComponent('Test Artist Test Song')}`,
+    },
+    { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' },
+  ]);
 
   // --- Preferences and lyric delay ------------------------------------------
   const delayedResponse = await postJson(base, '/api/config', { lyricDelayMs: 3000 });
@@ -366,8 +374,12 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   });
   assert.equal(prefs.nowPlaying?.lyrics.line, 'First sung line');
   assert.equal(prefs.discordPreviews.app.example, false);
-  assert.deepEqual(prefs.discordPreviews.app.buttons, ['View in GitHub'], 'the preview hides only the disabled Spotify button');
-  assert.deepEqual(prefs.discordPreviews.song.buttons, ['View in GitHub']);
+  assert.deepEqual(
+    prefs.discordPreviews.app.buttons,
+    [{ label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' }],
+    'the preview hides only the disabled Spotify button',
+  );
+  assert.deepEqual(prefs.discordPreviews.song.buttons, [{ label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' }]);
   assert.deepEqual(store.loadConfig(), prefs.config);
 
   // Further samples of the same song reuse the cached lyrics and artwork.
@@ -631,8 +643,12 @@ test('LiltApp puts the actual Spotify track page on the activity and dashboard w
   const state = (await (await fetch(`${app.dashboardUrl}/api/state`)).json()) as DashboardState;
   assert.equal(state.nowPlaying?.track.url, resolvedUrl);
   assert.equal(biniLinkCalls, 1);
-  assert.deepEqual(state.discordPreviews.lyric.buttons, ['Listen on Spotify', 'View in GitHub']);
-  assert.deepEqual(state.discordPreviews.song.buttons, ['Listen on Spotify', 'View in GitHub']);
+  const expectedButtons = [
+    { label: 'Listen on Spotify', url: resolvedUrl },
+    { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' },
+  ];
+  assert.deepEqual(state.discordPreviews.lyric.buttons, expectedButtons);
+  assert.deepEqual(state.discordPreviews.song.buttons, expectedButtons);
 });
 
 test('probeRunningLilt only trusts a service that identifies itself as Lilt', async (t) => {

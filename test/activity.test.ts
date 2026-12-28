@@ -335,7 +335,10 @@ test('previewActivity describes the member-list line, card lines and extras', ()
     state: LABEL,
     artworkUrl: track.artworkUrl,
     progress: true,
-    buttons: ['Listen on Spotify', 'View in GitHub'],
+    buttons: [
+      { label: 'Listen on Spotify', url: track.url },
+      { label: 'View in GitHub', url: PUBLIC_PAGE_URL },
+    ],
     example: false,
   });
 
@@ -369,7 +372,11 @@ test('previewActivity describes the member-list line, card lines and extras', ()
   );
   assert.equal(plain.artworkUrl, null);
   assert.equal(plain.progress, false);
-  assert.deepEqual(plain.buttons, ['View in GitHub'], 'the GitHub button stays in the preview when Spotify is disabled');
+  assert.deepEqual(
+    plain.buttons,
+    [{ label: 'View in GitHub', url: PUBLIC_PAGE_URL }],
+    'the GitHub button stays in the preview when Spotify is disabled',
+  );
 });
 
 test('isArtworkOnlyChange spots cosmetic art updates and ignores everything else', () => {

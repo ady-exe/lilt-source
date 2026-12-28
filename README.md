@@ -10,10 +10,12 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
-Version **1.4.2** keeps instrumental text (such as `♪ ♪`) on its own line so
-fast passages never join it to a lyric, and adds an always-present **View in
-GitHub** button to the activity alongside the optional **Listen on Spotify**
-button. It keeps 1.4.1's full lyrics up to Discord's 128-character field limit,
+Version **1.4.3** makes the dashboard preview's activity buttons real links
+(opening the song's Spotify page and the public Lilt page) and notes that
+Discord only shows activity buttons to **other people** viewing your profile,
+not on your own. It keeps 1.4.2's standalone instrumental text and
+always-present **View in GitHub** button, plus 1.4.1's full lyrics up to
+Discord's 128-character field limit,
 no album hover text, and busy dashboard port handling: a second Lilt opens the
 running dashboard, while another program on the port is reported with
 `LILT_PORT` guidance. It keeps 1.4.0's live **Discord status** preview, the
@@ -87,10 +89,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
    failed browser render reuse an existing `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.4.2`.
+   source repo, e.g. `git tag v1.4.3`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v1.4.2` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.4.3` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
@@ -278,9 +280,12 @@ megabytes.
    buttons, so the GitHub button fits without changing the text fields or card
    layout. The link is the track's resolved `open.spotify.com/track/<id>` page
    when `SpotifyLinkService` finds one, otherwise the
-   `open.spotify.com/search/…` fallback. `previewActivity` turns the same
-   `ActivityResult` into the dashboard preview (card lines, member-list line,
-   artwork, progress, button labels).
+   `open.spotify.com/search/…` fallback. Discord never displays RPC buttons to
+   the account that owns the activity, only to other people viewing the
+   profile. `previewActivity` turns the same `ActivityResult` into the dashboard
+   preview (card lines, member-list line, artwork, progress, buttons with labels
+   and URLs), and the dashboard renders those preview buttons as real links so
+   the owner can open and check them.
    `isArtworkOnlyChange`/`shouldDeferArtworkChange` detect cosmetic artwork-only
    changes; `LiltApp` holds one while at least two updates are already in
    Discord's window (`ARTWORK_DEFER_MIN_SENDS = 2`) and retries each tick, so it
@@ -397,7 +402,9 @@ megabytes.
   stay line by line. Instrumental units always stand alone and are never grouped
   with a lyric; they show in their own update slot when the rate limit allows.
   The activity also always includes a View in GitHub button opening the public
-  Lilt page, next to the optional Listen on Spotify button. When a dense stretch
+  Lilt page, next to the optional Listen on Spotify button. Discord shows these
+  buttons only to other users, not to the owner; the dashboard preview renders
+  them as clickable links so the owner can check where they go. When a dense stretch
   cannot fit the field limit, the planner
   keeps the block covering the most upcoming lines and the next update shows the
   line playing at the next free slot. `publisher.ts` enforces both limits as a

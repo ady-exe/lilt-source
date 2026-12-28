@@ -1404,6 +1404,18 @@ input.is-invalid {
   line-height: 1.3;
   color: #d9dcec;
   white-space: nowrap;
+  text-decoration: none;
+}
+
+a.mini-button:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+a.mini-button:focus-visible {
+  outline: 2px solid #ff9a9e;
+  outline-offset: 2px;
 }
 
 .preview-note {

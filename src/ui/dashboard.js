@@ -432,20 +432,32 @@
     showPreviewArt(preview.artworkUrl);
   }
 
-  function renderPreviewButtons(labels) {
+  function renderPreviewButtons(buttons) {
     var container = el.miniButtons;
     if (!container) return;
-    var key = labels.join('\n');
+    var items = Array.isArray(buttons) ? buttons : [];
+    var key = items.map(function (item) {
+      return item && typeof item.label === 'string' ? item.label + '\n' + item.url : '';
+    }).join('\n');
     if (container.dataset.labels === key) return;
     container.dataset.labels = key;
     container.textContent = '';
-    for (var index = 0; index < labels.length; index++) {
-      var button = document.createElement('div');
+    for (var index = 0; index < items.length; index++) {
+      var item = items[index];
+      if (!item || typeof item.label !== 'string' || item.label === '') continue;
+      var url = typeof item.url === 'string' && /^https?:\/\//.test(item.url) ? item.url : '';
+      var button = document.createElement(url ? 'a' : 'div');
       button.className = 'mini-button';
-      button.textContent = labels[index];
+      button.textContent = item.label;
+      if (url) {
+        button.href = url;
+        button.target = '_blank';
+        button.rel = 'noopener noreferrer';
+        button.title = url;
+      }
       container.appendChild(button);
     }
-    container.hidden = labels.length === 0;
+    container.hidden = container.childElementCount === 0;
   }
 
   // ---------------------------------------------------------------------------
