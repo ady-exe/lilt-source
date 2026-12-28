@@ -347,9 +347,9 @@
   // ---------------------------------------------------------------------------
 
   var STATUS_NOTE = {
-    song: 'Song leads: the song stays on top and the lyric is clipped to one line below. Member lists show “Listening to Song — Artist”.',
+    song: 'Song leads: the song stays on top and the lyric below. Discord shows as much of each line as fits. Member lists show “Listening to Song — Artist”.',
     lyric:
-      'Lyric leads: the lyric stays on top and is clipped to one line, with the song below and the album on the cover hover. Member lists show the lyric.',
+      'Lyric leads: the lyric stays on top, with the song below. Discord shows as much of each line as fits. Member lists show the lyric.',
     app: 'Member lists show your Discord app’s name. The card stays lyric-first, the same as Lyric.',
   };
 
@@ -567,7 +567,7 @@
     setText(el.title, 'title', track.title);
     setText(el.artist, 'artist', track.artist);
     el.title.title = track.title;
-    el.artist.title = track.album ? track.album : track.artist;
+    el.artist.title = track.artist;
     showArt(track.artworkUrl);
 
     if (lyrics.line !== shown.lyric) swapLyric(lyrics.line);

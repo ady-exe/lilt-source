@@ -1,5 +1,5 @@
 import type { LyricLine } from '../types.ts';
-import { CARD_LINE_TEXT, truncate } from './activity.ts';
+import { MAX_TEXT, truncate } from './activity.ts';
 import {
   DEFAULT_MAX_UPDATES,
   DEFAULT_MIN_INTERVAL_MS,
@@ -35,7 +35,7 @@ export const DEFAULT_PLAN_OPTIONS: PlanOptions = {
   maxUpdates: DEFAULT_MAX_UPDATES,
   windowMs: DEFAULT_WINDOW_MS,
   minIntervalMs: DEFAULT_MIN_INTERVAL_MS,
-  maxText: CARD_LINE_TEXT,
+  maxText: MAX_TEXT,
   maxSpanMs: DEFAULT_MIN_INTERVAL_MS,
   horizonMs: DEFAULT_WINDOW_MS + 5_000,
   maxUnits: 64,
@@ -244,8 +244,8 @@ function preferFallback(next: number, state: SearchState, current: FallbackChoic
  * looks ahead over the next window and chooses a partition of the upcoming
  * lines into blocks such that every block boundary falls on a free update
  * slot. Lines inside a block share one status ("line a, line b, …"), limited
- * to the one card line Discord can show (about 34 characters) and to lines
- * that start within one update gap of each other, so a line is never shown
+ * to Discord's 128-character field limit (`MAX_TEXT`) and to lines that start
+ * within one update gap of each other, so a line is never shown
  * far ahead of its time. The search minimises how early future lines are
  * revealed, which keeps slow songs line-by-line and packs lines only where
  * the update budget requires it. The first block of that plan is returned;

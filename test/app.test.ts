@@ -213,12 +213,12 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(idlePreviews.song.example, true);
   assert.equal(idlePreviews.lyric.example, true);
   assert.equal(idlePreviews.app.example, true);
-  const clippedPreviewLine = "I've been on my own for long enou…";
+  const previewLine = "I've been on my own for long enough";
   assert.equal(idlePreviews.song.details, 'Blinding Lights — The Weeknd');
-  assert.equal(idlePreviews.song.state, clippedPreviewLine, 'song mode clips the sample lyric to one card line');
-  assert.equal(idlePreviews.lyric.details, clippedPreviewLine, 'lyric mode clips the same line on top');
+  assert.equal(idlePreviews.song.state, previewLine, 'song mode sends the sample lyric in full');
+  assert.equal(idlePreviews.lyric.details, previewLine, 'lyric mode puts the same full line on top');
   assert.equal(idlePreviews.lyric.state, 'Blinding Lights — The Weeknd');
-  assert.equal(idlePreviews.lyric.statusLine, clippedPreviewLine);
+  assert.equal(idlePreviews.lyric.statusLine, previewLine);
   assert.equal(idlePreviews.app.details, idlePreviews.lyric.details, 'app mode shares the lyric-first card');
   assert.equal(idlePreviews.app.state, idlePreviews.lyric.state);
   assert.equal(idlePreviews.app.statusLine, 'Lilt');

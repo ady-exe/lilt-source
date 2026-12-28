@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ARTWORK_DEFER_MIN_SENDS,
-  CARD_LINE_TEXT,
   MAX_BUTTON_LABEL,
   MAX_TEXT,
   buildActivity,
@@ -27,8 +26,6 @@ const track: Track = {
 };
 const LABEL = 'Neon Skyline — The Example';
 const LONG_LYRIC = 'Hello world this is a longer lyric line';
-const LONG_LYRIC_CLIPPED = 'Hello world this is a longer lyri…';
-const MAX_LINE_LYRIC = 'Hello world this is a short lyric!'; // exactly 34 code points
 
 function input(overrides: Partial<Parameters<typeof buildActivity>[0]> = {}): Parameters<typeof buildActivity>[0] {
   return {
@@ -53,9 +50,9 @@ test('buildActivity defaults to the lyric-first card while playing', () => {
   assert.equal(result.payload.state, LABEL);
   assert.deepEqual(result.payload.assets, {
     large_image: 'https://img.test/cover.jpg',
-    large_text: 'Midnight Drive',
     large_url: track.url,
   });
+  assert.equal('large_text' in (result.payload.assets ?? {}), false, 'the cover has no album hover text');
   assert.equal(result.payload.details_url, track.url);
   assert.equal(result.payload.state_url, track.url);
   assert.deepEqual(result.payload.buttons, [{ label: 'Listen on Spotify', url: track.url }]);
@@ -92,9 +89,16 @@ test('buildActivity respects the button and link preferences', () => {
   assert.equal('assets' in insecure.payload, false);
 });
 
-test('buildActivity falls back to the album, artist or a default for art hover text', () => {
+test('buildActivity leaves the album out of the cover art', () => {
+  const withAlbum = buildActivity(input({ track: { ...track, album: 'Whole Lotta Red' } }));
+  assert.deepEqual(withAlbum.payload.assets, {
+    large_image: 'https://img.test/cover.jpg',
+    large_url: track.url,
+  });
+  assert.equal('large_text' in (withAlbum.payload.assets ?? {}), false);
+
   const noAlbum = buildActivity(input({ track: { ...track, album: '  ' } }));
-  assert.equal(noAlbum.payload.assets?.large_text, 'The Example');
+  assert.equal('large_text' in (noAlbum.payload.assets ?? {}), false);
 
   const nothing = buildActivity(input({ statusDisplay: 'song', track: { ...track, title: '  ', artist: '', album: '' } }));
   assert.equal(nothing.payload.details, 'Unknown track — Unknown artist');
@@ -139,68 +143,67 @@ test('truncate cuts long text to the Discord limit without splitting emoji', () 
   assert.equal(truncate('a'.repeat(10), MAX_BUTTON_LABEL), 'a'.repeat(10));
 });
 
-test('a lyric uses one card line and is clipped to CARD_LINE_TEXT code points', () => {
-  assert.equal(CARD_LINE_TEXT, 34);
+test('a lyric is sent whole up to the 128-character Discord limit', () => {
+  const full = buildActivity(input({ line: LONG_LYRIC }));
+  assert.equal(full.payload.details, LONG_LYRIC, 'a lyric longer than 34 characters is not pre-clipped');
+  assert.equal(full.payload.state, LABEL);
 
-  const exact = buildActivity(input({ line: 'a'.repeat(CARD_LINE_TEXT) }));
-  assert.equal(exact.payload.details, 'a'.repeat(CARD_LINE_TEXT), 'a lyric that exactly fits is not clipped');
+  const exact = buildActivity(input({ line: 'a'.repeat(MAX_TEXT) }));
+  assert.equal(exact.payload.details, 'a'.repeat(MAX_TEXT), 'a lyric that exactly fits is not clipped');
   assert.equal(exact.payload.state, LABEL);
 
-  const longer = buildActivity(input({ line: 'b'.repeat(CARD_LINE_TEXT + 1) }));
-  assert.equal(longer.payload.details, `${'b'.repeat(CARD_LINE_TEXT - 1)}…`);
-  assert.equal(Array.from(longer.payload.details).length, CARD_LINE_TEXT);
+  const longer = buildActivity(input({ line: 'b'.repeat(MAX_TEXT + 1) }));
+  assert.equal(longer.payload.details, `${'b'.repeat(MAX_TEXT - 1)}…`);
+  assert.equal(Array.from(longer.payload.details).length, MAX_TEXT);
   assert.equal(longer.payload.state, LABEL);
 
   const emoji = buildActivity(input({ line: '😀'.repeat(40) }));
-  assert.equal(Array.from(emoji.payload.details).length, CARD_LINE_TEXT);
-  assert.equal(emoji.payload.details.endsWith('…'), true);
-  assert.ok(Array.from(emoji.payload.details).slice(0, -1).every((character) => character === '😀'));
-  assert.equal(emoji.payload.state, LABEL, 'emoji are never split across the two card lines');
+  assert.equal(emoji.payload.details, '😀'.repeat(40), '40 emoji fit well inside 128 code points');
+  assert.equal(emoji.payload.state, LABEL);
 });
 
-test('song mode keeps the song and artist on top and clips the lyric to one card line', () => {
+test('song mode keeps the song and artist on top and sends the lyric below', () => {
   const short = buildActivity(input({ statusDisplay: 'song', line: 'Hello world' }));
   assert.equal(short.payload.details, LABEL);
   assert.equal(short.payload.state, 'Hello world');
-  assert.equal(short.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (short.payload.assets ?? {}), false);
 
-  const longLine = "I've been on my own for long enough";
-  const long = buildActivity(input({ statusDisplay: 'song', line: longLine }));
+  const long = buildActivity(input({ statusDisplay: 'song', line: LONG_LYRIC }));
   assert.equal(long.payload.details, LABEL, 'the top line never swaps with the lyric');
-  assert.equal(long.payload.state, truncate(longLine, CARD_LINE_TEXT));
-  assert.equal(Array.from(long.payload.state).length, CARD_LINE_TEXT);
-  assert.ok(long.payload.state.endsWith('…'));
-  assert.equal(long.payload.assets?.large_text, 'Midnight Drive', 'the lyric is clipped, not moved to the hover');
+  assert.equal(long.payload.state, LONG_LYRIC, 'the lyric is sent whole up to the API limit');
+  assert.equal('large_text' in (long.payload.assets ?? {}), false);
 
-  const exact = buildActivity(input({ statusDisplay: 'song', line: 'a'.repeat(CARD_LINE_TEXT) }));
-  assert.equal(exact.payload.state, 'a'.repeat(CARD_LINE_TEXT), 'a lyric that exactly fits is not clipped');
+  const exact = buildActivity(input({ statusDisplay: 'song', line: 'a'.repeat(MAX_TEXT) }));
+  assert.equal(exact.payload.state, 'a'.repeat(MAX_TEXT), 'a lyric that exactly fits is not clipped');
+
+  const clipped = buildActivity(input({ statusDisplay: 'song', line: 'c'.repeat(MAX_TEXT + 1) }));
+  assert.equal(Array.from(clipped.payload.state).length, MAX_TEXT);
+  assert.ok(clipped.payload.state.endsWith('…'));
 });
 
-test('lyric mode leads with a short lyric and puts the song below', () => {
+test('lyric mode leads with the lyric and puts the song below', () => {
   const short = buildActivity(input({ line: 'Hello world' }));
   assert.equal(short.payload.details, 'Hello world');
   assert.equal(short.payload.state, LABEL);
-  assert.equal(short.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (short.payload.assets ?? {}), false);
 
-  const exact = buildActivity(input({ line: MAX_LINE_LYRIC }));
-  assert.equal(exact.payload.details, MAX_LINE_LYRIC);
-  assert.equal(Array.from(exact.payload.details).length, CARD_LINE_TEXT);
-  assert.equal(exact.payload.state, LABEL);
-  assert.equal(exact.payload.assets?.large_text, 'Midnight Drive', '34 code points still fit one card line');
+  const full = buildActivity(input({ line: LONG_LYRIC }));
+  assert.equal(full.payload.details, LONG_LYRIC);
+  assert.equal(full.payload.state, LABEL);
+  assert.equal('large_text' in (full.payload.assets ?? {}), false);
 
-  const app = buildActivity(input({ statusDisplay: 'app', line: MAX_LINE_LYRIC }));
-  assert.equal(app.payload.details, exact.payload.details, 'app mode shares the lyric-first card');
-  assert.equal(app.payload.state, exact.payload.state);
+  const app = buildActivity(input({ statusDisplay: 'app', line: LONG_LYRIC }));
+  assert.equal(app.payload.details, full.payload.details, 'app mode shares the lyric-first card');
+  assert.equal(app.payload.state, full.payload.state);
   assert.equal(app.payload.status_display_type, 0);
 });
 
-test('a long lyric stays clipped on its own line and never swaps places with the song', () => {
+test('a long lyric stays on its own line and never swaps places with the song', () => {
   const lyric = buildActivity(input({ line: LONG_LYRIC }));
-  assert.equal(lyric.payload.details, LONG_LYRIC_CLIPPED, 'the lyric stays on top, clipped to one card line');
+  assert.equal(lyric.payload.details, LONG_LYRIC, 'the lyric stays on top and is not clipped at 34 characters');
   assert.equal(lyric.payload.state, LABEL, 'the song stays on the bottom line');
   assert.deepEqual(lyric.payload.assets, {
     large_image: 'https://img.test/cover.jpg',
-    large_text: 'Midnight Drive',
     large_url: track.url,
   });
   assert.equal(lyric.payload.details_url, track.url);
@@ -211,50 +214,51 @@ test('a long lyric stays clipped on its own line and never swaps places with the
   assert.equal(app.payload.details, lyric.payload.details);
   assert.equal(app.payload.state, lyric.payload.state);
   assert.equal(app.payload.status_display_type, 0);
-  assert.equal(app.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (app.payload.assets ?? {}), false);
 
   const song = buildActivity(input({ statusDisplay: 'song', line: LONG_LYRIC }));
   assert.equal(song.payload.details, LABEL, 'song mode keeps the title on top');
-  assert.equal(song.payload.state, LONG_LYRIC_CLIPPED, 'and the same clipped lyric below');
-  assert.equal(song.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal(song.payload.state, LONG_LYRIC, 'and the same full lyric below');
+  assert.equal('large_text' in (song.payload.assets ?? {}), false);
 });
 
 test('a very long or emoji lyric is clipped on its own line without breaking surrogate pairs', () => {
   const long = buildActivity(input({ line: 'L'.repeat(300) }));
-  assert.equal(Array.from(long.payload.details).length, CARD_LINE_TEXT);
+  assert.equal(Array.from(long.payload.details).length, MAX_TEXT);
   assert.ok(long.payload.details.endsWith('…'));
   assert.equal(long.payload.state, LABEL);
-  assert.equal(long.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (long.payload.assets ?? {}), false);
   assert.equal(long.payload.details_url, track.url);
   assert.equal(long.payload.state_url, track.url);
 
-  const emoji = buildActivity(input({ line: '😀'.repeat(40), statusDisplay: 'song' }));
-  assert.equal(Array.from(emoji.payload.state).length, CARD_LINE_TEXT);
-  assert.equal(emoji.payload.state.length, (CARD_LINE_TEXT - 1) * 2 + 1, 'no broken surrogate pairs');
+  const emoji = buildActivity(input({ line: '😀'.repeat(300), statusDisplay: 'song' }));
+  assert.equal(Array.from(emoji.payload.state).length, MAX_TEXT);
+  assert.equal(emoji.payload.state.length, (MAX_TEXT - 1) * 2 + 1, 'no broken surrogate pairs');
   assert.equal(emoji.payload.details, LABEL);
-  assert.equal(emoji.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (emoji.payload.assets ?? {}), false);
 });
 
-test('buildActivity truncates long titles and keeps the album hover for every lyric length', () => {
+test('buildActivity truncates long titles at the API limit and sends long lyrics up to it', () => {
   const longTrack = { ...track, title: 'T'.repeat(100), artist: 'A'.repeat(100) };
 
   const lyricFirst = buildActivity(input({ track: longTrack, line: 'Short lyric' }));
   assert.equal(lyricFirst.payload.details, 'Short lyric');
   assert.equal(Array.from(lyricFirst.payload.state).length, MAX_TEXT);
   assert.ok(lyricFirst.payload.state.endsWith('…'));
-  assert.equal(lyricFirst.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (lyricFirst.payload.assets ?? {}), false);
 
   const songFirst = buildActivity(input({ track: longTrack, line: 'Short lyric', statusDisplay: 'song' }));
   assert.equal(Array.from(songFirst.payload.details).length, MAX_TEXT);
   assert.ok(songFirst.payload.details.endsWith('…'));
   assert.equal(songFirst.payload.state, 'Short lyric');
-  assert.equal(songFirst.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (songFirst.payload.assets ?? {}), false);
 
-  const longLyric = buildActivity(input({ track: longTrack, line: LONG_LYRIC }));
-  assert.equal(longLyric.payload.details, LONG_LYRIC_CLIPPED, 'only the lyric is clipped to the card line');
+  const longLyric = buildActivity(input({ track: longTrack, line: 'L'.repeat(MAX_TEXT + 20) }));
+  assert.equal(Array.from(longLyric.payload.details).length, MAX_TEXT);
+  assert.ok(longLyric.payload.details.endsWith('…'));
   assert.equal(Array.from(longLyric.payload.state).length, MAX_TEXT, 'the song below keeps the API limit');
   assert.ok(longLyric.payload.state.endsWith('…'));
-  assert.equal(longLyric.payload.assets?.large_text, 'Midnight Drive');
+  assert.equal('large_text' in (longLyric.payload.assets ?? {}), false);
 });
 
 test('the signature ignores timestamps but tracks what is shown', () => {
@@ -294,7 +298,7 @@ test('buildActivity maps the three display choices to the right layouts and stat
 
   assert.equal(app.payload.details, lyric.payload.details);
   assert.equal(app.payload.state, lyric.payload.state);
-  assert.equal(app.payload.assets?.large_text, lyric.payload.assets?.large_text);
+  assert.equal('large_text' in (app.payload.assets ?? {}), false);
   assert.notEqual(app.signature, lyric.signature, 'app and lyric differ in the member list');
 
   assert.equal(song.payload.details, LABEL);
@@ -321,8 +325,8 @@ test('previewActivity describes the member-list line, card lines and extras', ()
   assert.equal(song.state, 'Hello world');
 
   const long = previewActivity(buildActivity(input({ line: LONG_LYRIC })), 'lyric');
-  assert.equal(long.statusLine, LONG_LYRIC_CLIPPED, 'the member list and top line share the clipped lyric');
-  assert.equal(long.details, LONG_LYRIC_CLIPPED);
+  assert.equal(long.statusLine, LONG_LYRIC, 'the member list and top line share the full lyric');
+  assert.equal(long.details, LONG_LYRIC);
   assert.equal(long.state, LABEL, 'the song stays on the bottom line');
 
   const app = previewActivity(buildActivity(input({ statusDisplay: 'app', line: 'Hello world' })), 'app', {
@@ -356,7 +360,7 @@ test('isArtworkOnlyChange spots cosmetic art updates and ignores everything else
   assert.equal(isArtworkOnlyChange(withArt, withArt), false, 'an unchanged activity is not a deferred edit');
 
   const otherArt = buildActivity(input({ track: { ...track, artworkUrl: 'https://img.test/other.jpg' } }));
-  assert.equal(isArtworkOnlyChange(withArt, otherArt), true, 'a different cover URL or hover text is cosmetic');
+  assert.equal(isArtworkOnlyChange(withArt, otherArt), true, 'a different cover URL is cosmetic');
 
   const otherLine = buildActivity(input({ line: 'Another line' }));
   assert.equal(isArtworkOnlyChange(withArt, otherLine), false, 'a lyric change is essential');

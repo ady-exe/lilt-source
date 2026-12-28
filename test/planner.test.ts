@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseLrc } from '../src/lyrics/lrc.ts';
-import { CARD_LINE_TEXT } from '../src/presence/activity.ts';
+import { MAX_TEXT } from '../src/presence/activity.ts';
 import {
   LyricGrouper,
   buildLyricUnits,
@@ -78,7 +78,7 @@ function play(
     );
     assert.ok(choice.endIndex >= choice.startIndex, 'a block always covers at least its first unit');
     assert.ok(choice.text.length > 0);
-    assert.ok(Array.from(choice.text).length <= CARD_LINE_TEXT, `state too long: ${choice.text.length}`);
+    assert.ok(Array.from(choice.text).length <= MAX_TEXT, `text too long: ${choice.text.length}`);
 
     const previous = sends[sends.length - 1];
     if (previous !== undefined) {
@@ -241,7 +241,7 @@ test('lines every three seconds are grouped in pairs because updates must be fou
 });
 
 test('a fast verse is packed so no update is ever left waiting for a slot', () => {
-  // Short four-character lines: six fit in one 34-code-point card line.
+  // Short four-character lines: many fit in one 128-character field.
   for (const stepMs of [1000, 700, 2000]) {
     const units = unitsFromLrc(everyLine(stepMs, 4), 60_000);
     const { blocks, sends } = play(units);
@@ -262,11 +262,11 @@ test('a fast verse is packed so no update is ever left waiting for a slot', () =
   }
 });
 
-test('fast lines that cannot share the card line skip to the line playing at each slot', () => {
-  // 30-character lines cannot share the one 34-code-point card line, and one
-  // line per second is faster than the four-second minimum gap.
+test('fast lines that cannot share a field skip to the line playing at each slot', () => {
+  // Two 70-character lines would be 142 characters, over the 128-character
+  // field, and one line per second is faster than the four-second minimum gap.
   const units = buildLyricUnits(
-    Array.from({ length: 12 }, (_, index) => ({ timeMs: index * 1000, text: `Line ${index}`.padEnd(30, 'z') })),
+    Array.from({ length: 12 }, (_, index) => ({ timeMs: index * 1000, text: `Line ${index}`.padEnd(70, 'z') })),
     15_000,
     INSTRUMENTAL,
   );
@@ -305,62 +305,62 @@ test('an intro is never merged with a lyric from far ahead, even before a dense 
   assert.ok(blocks.slice(1).every((block) => block.sendAt - EPOCH >= 8000), 'the verse starts at 8 seconds');
 });
 
-test('grouped lines respect the one-line card limit, counting code points', () => {
-  // Two 15-character lines join to 32 code points and fit the one card line.
-  // Three would be 49, so no block may hold more than two.
+test('grouped lines respect the 128-character field limit, counting code points', () => {
+  // Two 45-code-point lines join to 92 characters and fit the 128-character
+  // field. Three would be 139, so no block may hold more than two.
   const ascii = buildLyricUnits(
-    Array.from({ length: 10 }, (_, index) => ({ timeMs: index * 2000, text: `${index}`.padEnd(15, 'a') })),
+    Array.from({ length: 10 }, (_, index) => ({ timeMs: index * 2000, text: `${index}`.padEnd(45, 'a') })),
     22_000,
     INSTRUMENTAL,
   );
   const { blocks: asciiBlocks } = play(ascii);
   assert.ok(
     asciiBlocks.some((block) => block.endIndex - block.startIndex === 1),
-    'two 15-character lines are grouped when the update budget needs it',
+    'two 45-character lines are grouped when the update budget needs it',
   );
   for (const block of asciiBlocks) {
-    assert.ok(Array.from(block.text).length <= CARD_LINE_TEXT);
-    assert.ok(block.endIndex - block.startIndex <= 1, 'three 15-character lines exceed 34 code points');
+    assert.ok(Array.from(block.text).length <= MAX_TEXT);
+    assert.ok(block.endIndex - block.startIndex <= 1, 'three 45-character lines exceed 128 code points');
   }
 
-  // Each emoji line is 15 code points but 29 UTF-16 units. Two of them are 32
-  // code points and fit; a UTF-16 length check against 34 would reject them.
+  // Each emoji line is 45 code points but 89 UTF-16 units. Two of them are 92
+  // code points and fit; a UTF-16 length check against 128 would reject them.
   const emojiLines = Array.from({ length: 10 }, (_, index) => ({
     timeMs: index * 2000,
-    text: `${'😀'.repeat(14)}${String.fromCharCode(65 + index)}`,
+    text: `${'😀'.repeat(44)}${String.fromCharCode(65 + index)}`,
   }));
   const emoji = buildLyricUnits(emojiLines, 22_000, INSTRUMENTAL);
   const { blocks: emojiBlocks } = play(emoji);
   assert.ok(
     emojiBlocks.some((block) => block.endIndex - block.startIndex === 1),
-    'two 15-code-point emoji lines fit in one update',
+    'two 45-code-point emoji lines fit in one update',
   );
   assert.ok(
     emojiBlocks.every((block) => block.endIndex - block.startIndex <= 1),
-    'three emoji lines exceed 34 code points',
+    'three emoji lines exceed 128 code points',
   );
-  for (const block of emojiBlocks) assert.ok(Array.from(block.text).length <= CARD_LINE_TEXT);
+  for (const block of emojiBlocks) assert.ok(Array.from(block.text).length <= MAX_TEXT);
 
-  // 60-character lines are clipped to the card line and never share an update.
+  // Two 60-character lines join to 122 code points and can share a dense slot;
+  // three would be 184.
   const sixty = buildLyricUnits(
     Array.from({ length: 10 }, (_, index) => ({ timeMs: index * 2000, text: `${index}`.padEnd(60, 'b') })),
     22_000,
     INSTRUMENTAL,
   );
-  const single = planLyricBlock(sixty, 0, EPOCH, []);
-  assert.ok(single);
-  assert.equal(single.endIndex, 0, 'a long line fills the card line by itself');
-  assert.equal(Array.from(single.text).length, CARD_LINE_TEXT);
-  assert.ok(single.text.endsWith('…'));
+  const dense = planLyricBlock(sixty, 0, EPOCH, []);
+  assert.ok(dense);
+  assert.equal(dense.endIndex, 1, 'two 60-character lines are grouped within the field limit');
+  assert.equal(dense.text, joinUnits(sixty, 0, 1));
 });
 
-test('a single overlong line is still shown, truncated to one card line', () => {
+test('a single overlong line is still shown, truncated to the 128-character field limit', () => {
   const units = buildLyricUnits([{ timeMs: 0, text: 'L'.repeat(300) }], 5000, INSTRUMENTAL);
   const choice = planLyricBlock(units, 0, EPOCH, []);
   assert.ok(choice);
   assert.equal(choice.startIndex, 0);
   assert.equal(choice.endIndex, 0);
-  assert.equal(Array.from(choice.text).length, CARD_LINE_TEXT);
+  assert.equal(Array.from(choice.text).length, MAX_TEXT);
   assert.ok(choice.text.endsWith('…'));
 });
 

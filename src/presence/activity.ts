@@ -22,12 +22,6 @@ export const STATUS_DISPLAY_TYPE: Record<StatusDisplay, 0 | 1 | 2> = {
   app: 0,
 };
 
-/**
- * Discord draws the activity card's two text lines on one line each before
- * clipping them with an ellipsis. About this many characters fit on each.
- */
-export const CARD_LINE_TEXT = 34;
-
 /** Artwork-only updates wait while this many sends are in Discord's window. */
 export const ARTWORK_DEFER_MIN_SENDS = 2;
 
@@ -42,7 +36,6 @@ export interface ActivityPayload {
   status_display_type: 0 | 1 | 2;
   assets?: {
     large_image: string;
-    large_text?: string;
     large_url?: string;
   };
   details_url?: string;
@@ -119,28 +112,27 @@ function atLeastTwo(value: string, fallback: string): string {
  * card and the member list:
  *
  * - `song`: the card always reads `Title — Artist` on top and the current
- *   lyric (clipped to one card line) below. The album is the cover hover.
- * - `lyric` (default): the card always reads the current lyric (clipped to one
- *   card line) on top and `Title — Artist` below. Member lists show the lyric.
+ *   lyric below. Member lists show the song.
+ * - `lyric` (default): the card always reads the current lyric on top and
+ *   `Title — Artist` below. Member lists show the lyric.
  * - `app`: the same lyric-first card as `lyric`, but member lists show the
  *   Discord app name ("Listening to Lilt") instead of the lyric.
  *
- * Discord gives each card line one line of text and clips it with an ellipsis
- * when it gets long. The layout for each preference is fixed for the whole
- * song: the title and lyric each keep their own line, so they never swap
- * places when a long lyric plays. The album cover is the large image with the
- * album as its hover text, and when playing a progress bar is attached from
- * the current position.
+ * Discord accepts up to MAX_TEXT (128) characters per text field and lets each
+ * interface decide how much fits on screen, so the full lyric is sent up to
+ * that API limit rather than pre-clipped to an assumed card width. The layout
+ * for each preference is fixed for the whole song: the title and lyric each
+ * keep their own line, so they never swap places when a long lyric plays. The
+ * cover art is the large image with no hover text, and when playing a progress
+ * bar is attached from the current position.
  */
 export function buildActivity(input: ActivityInput): ActivityResult {
   const display = input.statusDisplay ?? DEFAULT_STATUS_DISPLAY;
   const title = tidy(input.track.title) || 'Unknown track';
   const artist = tidy(input.track.artist) || 'Unknown artist';
-  const album = tidy(input.track.album);
   const link = /^https:\/\//.test(input.track.url) ? input.track.url : '';
   const label = truncate(`${title} — ${artist}`, MAX_TEXT);
-  const lyric = truncate(tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪', CARD_LINE_TEXT);
-  const hover = album || artist || label;
+  const lyric = truncate(tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪', MAX_TEXT);
 
   const details = display === 'song' ? label : lyric;
   const state = display === 'song' ? lyric : label;
@@ -156,10 +148,7 @@ export function buildActivity(input: ActivityInput): ActivityResult {
   };
 
   if (input.track.artworkUrl) {
-    payload.assets = {
-      large_image: input.track.artworkUrl,
-      large_text: atLeastTwo(truncate(hover, MAX_TEXT), 'Album artwork'),
-    };
+    payload.assets = { large_image: input.track.artworkUrl };
     if (input.links && link) payload.assets.large_url = link;
   }
   if (input.links && link) {
@@ -205,9 +194,9 @@ export function previewActivity(
 }
 
 /**
- * Whether `next` differs from `previous` only in its artwork block (image,
- * hover text or artwork link). Such updates are cosmetic and can safely wait
- * for a quieter moment; every other change is treated as essential.
+ * Whether `next` differs from `previous` only in its artwork block (image or
+ * artwork link). Such updates are cosmetic and can safely wait for a quieter
+ * moment; every other change is treated as essential.
  */
 export function isArtworkOnlyChange(previous: ActivityResult | null, next: ActivityResult | null): boolean {
   if (!previous || !next) return false;

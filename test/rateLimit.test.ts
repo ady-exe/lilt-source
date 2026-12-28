@@ -28,9 +28,9 @@ function stamp(timeMs: number): string {
   return `[${minutes}:${seconds}.${hundredths}]`;
 }
 
-// A 28-character lyric every 4.1 s: each line fills the one 34-code-point card
-// line by itself, and the gap is just wide enough for five spaced updates per
-// 20.1 s window without ever waiting for a slot.
+// A 28-character lyric every 4.1 s: each line gets its own update and the gap
+// is just wide enough for five spaced updates per 20.1 s window without ever
+// waiting for a slot.
 const LRC = Array.from(
   { length: LINE_COUNT },
   (_, index) => `${stamp(index * LINE_STEP_MS)}${`Line ${index} `.padEnd(28, 'x')}`,

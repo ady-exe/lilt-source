@@ -2,10 +2,11 @@
 
 **Lilt** shows the Spotify lyric you are hearing right now on your Discord status:
 the song and artist (`Blinding Lights — The Weeknd`) plus the current synced lyric
-line. The lyric and the song each keep their own card line — a lyric stays on one
-line, clipped with `…` if it is longer than about 34 characters, so the two never
-swap places — and fast lyrics can appear as a compact group of lines that fits
-the same single line.
+line. The lyric and the song each keep their own card line, so the two never swap
+places. Lyrics are sent whole up to Discord's 128-character field limit — Lilt
+never pre-clips them to an assumed card width; Discord decides how much fits on
+screen — and fast lyrics can appear as a compact group of lines within the same
+limit.
 
 Version **1.4.0** adds a live **Discord status** preview, makes **Lyric** the
 default of the content-based **Discord status text** preference (**Song**,
@@ -224,15 +225,15 @@ megabytes.
    merged, duplicate timestamps keep the last line, and lines past the end are
    skipped. `joinLyricText` joins lines with a space after `. ! ? … ; : ,` and
    `, ` otherwise. `planLyricBlock` looks over the next ~25 s (up to 64 units)
-   and uses a beam search to pick a block partition — max 16 units, 34 code
-   points (`CARD_LINE_TEXT`, one card line) and four seconds between the first
+   and uses a beam search to pick a block partition — max 16 units, 128 code
+   points (`MAX_TEXT`, Discord's field limit) and four seconds between the first
    lines of a block (`maxSpanMs`) — whose boundaries all land on free slots in
    Discord's budget of five updates per 20.1 s and at least four seconds apart
    (`earliestAllowedSendAt`, shared with the publisher), minimising how early
    later lines are revealed. Slow lyrics therefore stay line by line and only
    fast passages are packed. While no slot is free yet the plan starts from
    where playback will be when it opens; when even that cannot cover a dense
-   stretch within the one-line limit, the fallback keeps the block covering the
+   stretch within the field limit, the fallback keeps the block covering the
    most upcoming lines and the next plan skips to the line playing at the next
    slot. `LyricGrouper` caches the active block and its units (keyed by the lyric
    lines, duration and instrumental text) and keeps the same state until the
@@ -244,24 +245,24 @@ megabytes.
    automatic reconnection. `activity.ts` builds the activity payload with
    application `type: 2`. The content-based `statusDisplay` preference picks one
    fixed card layout and Discord's `status_display_type`:
-   - `song` — `details` = `Title — Artist`, `state` = the current lyric clipped
-     to one card line (about 34 code points, ending in `…` if cut), cover hover =
-     album; `status_display_type` 2.
+   - `song` — `details` = `Title — Artist`, `state` = the current lyric (up to
+     128 code points, ending in `…` if cut); `status_display_type` 2.
    - `lyric` (default) — `details` = the current lyric (or planned grouped text)
-     clipped to the same one card line, `state` = `Title — Artist`, cover hover
-     = album; `status_display_type` 2.
+     up to the same 128-character field limit, `state` = `Title — Artist`;
+     `status_display_type` 2.
    - `app` — the same lyric-first card as `lyric`, but `status_display_type` 0
      so member lists show the app name instead.
    (`STATUS_DISPLAY_TYPE`: `song` → 2, `lyric` → 2, `app` → 0; type 1 is
    intentionally unused.) Each mode's two slots are fixed for the whole song:
    the lyric and `Title — Artist` never swap places while playing, and a long
-   lyric is clipped on its own line rather than moved to the other line or the
-   cover hover. Discord only applies `status_display_type` to the text after
-   "Listening to…" in server and DM member lists; profile popouts and the full
-   activity card always show both fields. Both fields are padded to Discord's
-   2-character minimum; the song field is capped at its 128-code-point API
-   limit and the lyric field at `CARD_LINE_TEXT`. Artwork is `assets.large_image`,
-   both card lines link through `details_url`/`state_url` and the cover through
+   lyric stays on its own line rather than moving to the other line. Discord
+   only applies `status_display_type` to the text after "Listening to…" in
+   server and DM member lists; profile popouts and the full activity card always
+   show both fields. Both fields are padded to Discord's 2-character minimum and
+   capped at the same 128-code-point API limit (`MAX_TEXT`). Lilt sends the full
+   text up to that limit and lets Discord clip it to fit the interface. Artwork
+   is `assets.large_image` with no hover text (`large_text` is not sent), both
+   card lines link through `details_url`/`state_url` and the cover through
    `large_url` when links are on, the optional `Listen on Spotify` button is
    added, and `timestamps` only while playing with a known length. The link is
    the track's resolved `open.spotify.com/track/<id>` page when
@@ -378,10 +379,10 @@ megabytes.
   seconds after the previous one so updates never go out in bursts that Discord's
   client might throttle or drop. `planner.ts` looks ahead over the next ~25 s
   and, only where a fast passage needs it, groups upcoming lines into one status
-  (joined with `, ` or a space after sentence punctuation, at most 34 code points
-  so the whole block fits one card line, and only lines that start within four
+  (joined with `, ` or a space after sentence punctuation, at most 128 code
+  points — Discord's field limit — and only lines that start within four
   seconds of each other) so every block boundary gets a free slot — slow lyrics
-  stay line by line. When a dense stretch cannot fit the card line, the planner
+  stay line by line. When a dense stretch cannot fit the field limit, the planner
   keeps the block covering the most upcoming lines and the next update shows the
   line playing at the next free slot. `publisher.ts` enforces both limits as a
   safety net and always sends whatever is current when a slot opens, never a
