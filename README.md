@@ -10,10 +10,12 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
-Version **1.4.1** sends full lyrics up to Discord's 128-character field limit
-instead of shortening them at 34 characters, removes the album hover text from
-cover art, and checks a busy dashboard port before reusing it: a second Lilt
-opens the running dashboard, while another program on the port is reported with
+Version **1.4.2** keeps instrumental text (such as `♪ ♪`) on its own line so
+fast passages never join it to a lyric, and adds an always-present **View in
+GitHub** button to the activity alongside the optional **Listen on Spotify**
+button. It keeps 1.4.1's full lyrics up to Discord's 128-character field limit,
+no album hover text, and busy dashboard port handling: a second Lilt opens the
+running dashboard, while another program on the port is reported with
 `LILT_PORT` guidance. It keeps 1.4.0's live **Discord status** preview, the
 content-based **Discord status text** preference (**Song**, **Lyric** or
 **App name**), links on both card lines, fixed card lines, four-second update
@@ -85,10 +87,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
    failed browser render reuse an existing `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.4.1`.
+   source repo, e.g. `git tag v1.4.2`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v1.4.1` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.4.2` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
