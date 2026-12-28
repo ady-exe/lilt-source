@@ -41,14 +41,21 @@ async function main() {
 
   step('Generating the Windows icon');
   let iconPath = null;
+  const cachedIconPath = resolve(root, 'build/icon.ico');
   if (skipIcon) {
     console.log('Skipped (--skip-icon).');
   } else {
     try {
       iconPath = await buildIcon(root);
     } catch (error) {
-      console.warn(`Icon generation failed (${error instanceof Error ? error.message : error}); using the default icon.`);
+      console.warn(`Icon generation failed (${error instanceof Error ? error.message : error}); trying the existing icon.`);
     }
+  }
+  if (!iconPath && existsSync(cachedIconPath)) {
+    iconPath = cachedIconPath;
+    console.log('Using the existing build/icon.ico.');
+  } else if (!iconPath) {
+    console.warn('No icon was generated and no build/icon.ico exists; using the default executable icon.');
   }
 
   step('Preparing the Node single-executable blob');

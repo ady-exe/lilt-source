@@ -2,6 +2,7 @@ import logoSvg from '../assets/icon.svg';
 import { LiltApp, resolveDashboardPort } from './app.ts';
 import { Logger } from './log.ts';
 import { openInBrowser } from './open.ts';
+import { probeRunningLilt } from './server/server.ts';
 import { Store } from './store.ts';
 import dashboardCss from './ui/dashboard.css';
 import dashboardHtml from './ui/dashboard.html';
@@ -45,8 +46,18 @@ async function main(): Promise<void> {
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
       const port = resolveDashboardPort();
       const url = `http://127.0.0.1:${port}`;
-      logger.info(`Lilt is already running. Opening ${url}`);
-      if (shouldOpenBrowser()) openInBrowser(url);
+      const running = await probeRunningLilt(port);
+      if (running) {
+        logger.info(`Lilt ${running.version} is already running. Opening ${url}`);
+        if (shouldOpenBrowser()) openInBrowser(url);
+        return;
+      }
+      logger.error(
+        `Port ${port} is already in use by another program, so Lilt could not start. ` +
+          'Close that program, or choose another port with LILT_PORT, for example: ' +
+          '$env:LILT_PORT = "43920"; .\\Lilt.exe',
+      );
+      process.exitCode = 1;
       return;
     }
     logger.error('Lilt could not start', error);

@@ -474,10 +474,12 @@ test('SmtcProcess.seek runs a one-shot helper and understands its result', async
   await assert.rejects(spawnFailure.seek(1000), /Could not reach Spotify/);
 });
 
-test('SmtcProcess.seek times out and stop cancels an in-flight seek', async () => {
+test('SmtcProcess.seek times out and stop cancels an in-flight seek', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
   const children: FakeChild[] = [];
   const smtcProcess = new SmtcProcess({
-    seekTimeoutMs: 20,
+    seekTimeoutMs: 1000,
     spawnImpl: () => {
       const child = new FakeChild();
       children.push(child);
@@ -485,12 +487,15 @@ test('SmtcProcess.seek times out and stop cancels an in-flight seek', async () =
     },
   });
 
-  await assert.rejects(smtcProcess.seek(1000), /took too long/);
+  const timedOutSeek = smtcProcess.seek(1000);
   const timedOut = children[0];
   assert.ok(timedOut);
+  t.mock.timers.tick(999);
+  assert.equal(timedOut.killed, false);
+  t.mock.timers.tick(1);
+  await assert.rejects(timedOutSeek, /took too long/);
   assert.equal(timedOut.killed, true);
   timedOut.emit('close', null, null);
-  await sleep(10);
 
   const pending = smtcProcess.seek(2000);
   const inFlight = children[1];

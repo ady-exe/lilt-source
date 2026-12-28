@@ -2,8 +2,42 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { UserError } from '../errors.ts';
 import type { Log } from '../log.ts';
+import { APP_VERSION } from '../version.ts';
 
 const MAX_BODY_BYTES = 32 * 1024;
+const PROBE_TIMEOUT_MS = 1500;
+
+/** Marker that identifies a local HTTP service as Lilt. */
+export const LILT_APP_ID = 'lilt';
+
+export interface LiltHealth {
+  app: typeof LILT_APP_ID;
+  version: string;
+}
+
+/**
+ * Ask whatever is listening on the dashboard port to identify itself.
+ * Returns Lilt's version when this is a running Lilt, otherwise null.
+ */
+export async function probeRunningLilt(port: number, timeoutMs = PROBE_TIMEOUT_MS): Promise<LiltHealth | null> {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const body = (await response.json()) as Partial<LiltHealth> | null;
+    if (!body || body.app !== LILT_APP_ID || typeof body.version !== 'string') return null;
+    return { app: LILT_APP_ID, version: body.version };
+  } catch {
+    return null;
+  }
+}
 
 /** The dashboard files, bundled as text by main.ts (see scripts/build.mjs). */
 export interface DashboardAssets {
@@ -141,6 +175,11 @@ export class DashboardServer {
         case '/favicon.ico':
           this.send(response, 200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'max-age=3600' }, this.assets.logo);
           return;
+        case '/api/health': {
+          const health: LiltHealth = { app: LILT_APP_ID, version: APP_VERSION };
+          this.sendJson(response, 200, health);
+          return;
+        }
         case '/api/state':
           this.sendJson(response, 200, this.backend.getState());
           return;

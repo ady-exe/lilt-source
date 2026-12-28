@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { LiltApp, type DashboardState } from '../src/app.ts';
@@ -8,6 +9,7 @@ import { DEFAULT_CONFIG } from '../src/config.ts';
 import type { PlaybackSource, PlaybackSourceHandlers } from '../src/local/player.ts';
 import type { SmtcSample } from '../src/local/smtc.ts';
 import { silentLog } from '../src/log.ts';
+import { probeRunningLilt } from '../src/server/server.ts';
 import { Store } from '../src/store.ts';
 import { jsonResponse, makeFetchSpy, makeTempDir, waitFor } from './helpers.ts';
 
@@ -175,6 +177,12 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(foreign.body, 'Forbidden');
   const local = await rawGet(port, '/api/state', {});
   assert.equal(local.status, 200);
+
+  // The health route identifies this service as Lilt for a second launch.
+  const health = await fetch(`${base}/api/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { app: 'lilt', version: 'dev' });
+  assert.deepEqual(await probeRunningLilt(port), { app: 'lilt', version: 'dev' });
 
   // The old Spotify login and callback routes are gone.
   const oldLogin = await fetch(`${base}/api/spotify/login`);
@@ -625,4 +633,44 @@ test('LiltApp puts the actual Spotify track page on the activity and dashboard w
   assert.equal(biniLinkCalls, 1);
   assert.equal(state.discordPreviews.lyric.button, true);
   assert.equal(state.discordPreviews.song.button, true);
+});
+
+test('probeRunningLilt only trusts a service that identifies itself as Lilt', async (t) => {
+  const jsonServer = createServer((request, response) => {
+    if (request.url === '/api/health') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ app: 'something-else', version: '1.0.0' }));
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  });
+  await new Promise<void>((resolveListen) => jsonServer.listen(0, '127.0.0.1', resolveListen));
+  t.after(() => {
+    jsonServer.closeAllConnections();
+    jsonServer.close();
+  });
+  const otherPort = (jsonServer.address() as AddressInfo).port;
+
+  // Another program answering on the port is not mistaken for Lilt.
+  assert.equal(await probeRunningLilt(otherPort), null);
+
+  // A service that never answers in time is not mistaken for Lilt either.
+  const silentServer = createServer(() => {});
+  await new Promise<void>((resolveListen) => silentServer.listen(0, '127.0.0.1', resolveListen));
+  t.after(() => {
+    silentServer.closeAllConnections();
+    silentServer.close();
+  });
+  const silentPort = (silentServer.address() as AddressInfo).port;
+  assert.equal(await probeRunningLilt(silentPort, 50), null);
+
+  // A port with nothing listening (or an invalid port) is not Lilt.
+  const closedServer = createServer();
+  await new Promise<void>((resolveListen) => closedServer.listen(0, '127.0.0.1', resolveListen));
+  const closedPort = (closedServer.address() as AddressInfo).port;
+  await new Promise<void>((resolveClose) => closedServer.close(() => resolveClose()));
+  assert.equal(await probeRunningLilt(closedPort), null);
+  assert.equal(await probeRunningLilt(0), null);
+  assert.equal(await probeRunningLilt(70_000), null);
 });

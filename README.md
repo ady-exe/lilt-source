@@ -58,7 +58,7 @@ on the same PC with any Spotify account (free is fine).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 142 tests in 13 files, no network or real Discord/Spotify needed
+npm test           # 143 tests in 13 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt)
 ```
@@ -78,16 +78,22 @@ manual: run the built app while the Spotify desktop app plays and watch
    `assets/icon.svg`, creates a Node single-executable blob, copies `node.exe`
    and stamps version info/icon with `rcedit`, injects the blob with `postject`,
    then writes `dist/SHA256SUMS.txt` and `dist/LICENSE.txt`.
-   Use `--skip-icon` to skip the browser/icon step.
+   Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
+   failed browser render reuse an existing `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
    source repo, e.g. `git tag v1.4.0`.
 4. Copy the public files to the release repository working copy
-   (`C:\Users\rosea\Projects\lilt-public`), commit and push it, then create the GitHub
+   (`..\lilt-public`), commit and push it, then create the GitHub
    release `v1.4.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
-(about 89 MB, mostly Node). It needs no install and no Node on the target machine.
+(about 90 MB, mostly Node). It needs no install and no Node on the target machine.
+
+To hand over a source archive, use `git archive --format=zip -o ..\lilt-source.zip HEAD`
+or otherwise include only tracked files. Don't zip the working folder directly:
+`node_modules/` (dev tooling) and `.git/` are not source and add hundreds of
+megabytes.
 
 ## How it works
 
@@ -285,7 +291,12 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
    Content-Security-Policy. Unknown `/api/*` GETs return 404, known POST endpoints
    with the wrong method return 405. The dashboard polls `/api/state` every 400 ms
    and pauses while the tab is hidden. There are no Spotify login, callback or
-   logout routes.
+   logout routes. `GET /api/health` returns `{ app: "lilt", version }` so a second
+   launch can tell a running Lilt from another program on the same port:
+   `probeRunningLilt` asks that route with a short timeout, and `main.ts` only
+   opens the existing dashboard when the answer identifies Lilt. Otherwise it
+   logs that another program owns the port, explains how to set `LILT_PORT` and
+   exits with code 1.
    - **Seeking:** `POST /api/playback/seek` takes `{ "positionMs": number }`.
      `LiltApp.seekPlayback` validates the number and range against the current
      track's duration, awaits `LocalPlayer.seek`, maps errors to `UserError`
@@ -299,7 +310,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | File | Contents |
 | --- | --- |
 | `config.json` | Discord Application ID and preferences, including `statusDisplay` (`song` \| `lyric` \| `app`, default `lyric`; legacy `details`/`state`/`name` are migrated on load to `song`/`lyric`/`app`). Safe to edit or delete while Lilt is stopped. |
-| `lilt.log` | Rotates to `lilt.log.old` past 512 KB. |
+| `lilt.log` | Local plain-text diagnostic log; rotates to `lilt.log.old` past 512 KB. It records startup messages, the songs Lilt sees (`Now playing: artist — title`), play/pause and lookup results, so it can amount to a local listening history. It is never uploaded and can be deleted while Lilt is stopped. |
 | `secrets.json` | **No longer used.** Lilt 1.0 stored Spotify tokens here; `Store` deletes any leftover file on launch. |
 
 ### Dashboard API
@@ -307,6 +318,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | Route | Purpose |
 | --- | --- |
 | `GET /` | Dashboard page. |
+| `GET /api/health` | Identity check: `{ "app": "lilt", "version": "..." }`. Used when the dashboard port is already taken. |
 | `GET /api/state` | Full dashboard state (`version`, `config`, `spotify: { detected, error }`, `discord`, `presence` including `minIntervalMs`, `nextAllowedAt` and `artworkDeferred`, `absence`, `nowPlaying` with the resolved track URL, `discordPreviews` for all three status modes). Never includes secrets. |
 | `POST /api/config` | Validate and apply a partial settings patch; reconnect Discord when its ID changes. |
 | `POST /api/playback/seek` | Jump to `positionMs` in the current track; returns the updated state. |
@@ -317,7 +329,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 
 | Path | What it does |
 | --- | --- |
-| `src/main.ts` | Entry point: data folder, logger, bundles the UI files as text, starts `LiltApp`, opens the browser, handles "already running" and shutdown. |
+| `src/main.ts` | Entry point: data folder, logger, bundles the UI files as text, starts `LiltApp`, opens the browser, probes a busy port to tell a running Lilt from another program (opening it only when Lilt answers, otherwise exiting with `LILT_PORT` guidance) and handles shutdown. |
 | `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric, artwork and Spotify page loading/hold/retry rules, computes the three dashboard previews (live or example, with the resolved track page), defers artwork-only updates, validates seeks/optimistic updates, and the backend methods. |
 | `src/local/smtc.ts` | Embedded PowerShell SMTC polling and one-shot seek scripts, JSON line parsers (`parseSmtcLine`, `parseSmtcSeekLine`), sample → `PlayerUpdate` mapping (`updateFromSample`), initial Spotify search URL builder. |
 | `src/local/player.ts` | `SmtcProcess` (polling helper spawn/restart, active-seek cancellation, one-shot seek), `LocalPlayer` (transport-delay stamping, status, seek delegation), `PlaybackSource` interface for tests. |
@@ -326,7 +338,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | `src/types.ts` | Shared types: `Track`, `PlaybackSnapshot`, `PlayerUpdate`, `SpotifyStatus`, `DiscordStatus`, lyrics results. |
 | `src/config.ts` | Defaults, `normalizeConfig` (with legacy `details`/`state`/`name` status-display migration), `validateConfigPatch`, `STATUS_DISPLAY_VALUES`/`StatusDisplay`, display strings. Ignores legacy `spotifyClientId`. |
 | `src/store.ts` | Atomic JSON reads/writes for config, log path, platform data folders; deletes legacy `secrets.json`. |
-| `src/log.ts` | Console + rotating file logger (`silentLog` for tests). |
+| `src/log.ts` | Console + rotating file logger (`silentLog` for tests). The file is local only and holds track titles/lookup results, so it doubles as a listening history. |
 | `src/nowPlaying.ts` | `clampPosition`, `positionAt`, and converting `CurrentLyrics` into what the user sees. |
 | `src/track.ts` | Stable track key (`kind:id:durationMs`). |
 | `src/lyrics/lrc.ts` | LRC parser and `findActiveLine` binary search. |
@@ -336,7 +348,7 @@ The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
 | `src/presence/planner.ts` | Lyric units, line joining, look-ahead block planning (beam search over Discord's update window and four-second gap, one-line text limit) and `LyricGrouper` cache. |
 | `src/presence/publisher.ts` | Rate-limited (five per 20.1 s, four-second minimum spacing via `earliestAllowedSendAt`), deduping, latest-wins activity publisher (safety net for the planner) and recent-send history. |
 | `src/presence/discord.ts` | Discord IPC client: framing, pipe discovery, handshake, reconnect. |
-| `src/server/server.ts` | HTTP server, routing, validation, security headers, `DashboardServer`. |
+| `src/server/server.ts` | HTTP server, routing, validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt` for busy-port checks. |
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
