@@ -1023,6 +1023,10 @@ input.is-invalid {
   gap: 8px;
 }
 
+.style-options--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .style-option {
   position: relative;
   display: block;
@@ -1810,7 +1814,8 @@ a.mini-button:focus-visible {
 }
 
 @media (max-width: 440px) {
-  .style-options {
+  .style-options,
+  .style-options--two {
     grid-template-columns: minmax(0, 1fr);
   }
 

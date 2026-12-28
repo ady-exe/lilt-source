@@ -1,8 +1,10 @@
 import { ArtworkService } from './artwork.ts';
 import {
+  CARD_LAYOUT_VALUES,
   STATUS_DISPLAY_VALUES,
   validateConfigPatch,
   type AppConfig,
+  type CardLayout,
   type StatusDisplay,
 } from './config.ts';
 import { UserError } from './errors.ts';
@@ -106,8 +108,8 @@ export interface DashboardState {
     durationMs: number;
     lyrics: ReturnType<typeof lyricDisplayFor>;
   } | null;
-  /** How the status looks for each of the three display choices. */
-  discordPreviews: Record<StatusDisplay, DiscordPreview>;
+  /** How the status looks for every card layout and member-list status text. */
+  discordPreviews: Record<CardLayout, Record<StatusDisplay, DiscordPreview>>;
 }
 
 /**
@@ -632,6 +634,7 @@ export class LiltApp {
       links: this.config.links,
       instrumentalText: this.config.instrumentalText,
       statusDisplay: this.config.statusDisplay,
+      cardLayout: this.config.cardLayout,
     });
     return { kind: 'set', value: activity };
   }
@@ -715,12 +718,16 @@ export class LiltApp {
       };
     }
 
-    const discordPreviews = {} as Record<StatusDisplay, DiscordPreview>;
-    for (const statusDisplay of STATUS_DISPLAY_VALUES) {
-      const previewActivityResult = buildActivity({ ...previewInput, statusDisplay });
-      discordPreviews[statusDisplay] = previewActivity(previewActivityResult, statusDisplay, {
-        example: previewExample,
-      });
+    const discordPreviews = {} as Record<CardLayout, Record<StatusDisplay, DiscordPreview>>;
+    for (const cardLayout of CARD_LAYOUT_VALUES) {
+      const previewsForLayout = {} as Record<StatusDisplay, DiscordPreview>;
+      for (const statusDisplay of STATUS_DISPLAY_VALUES) {
+        const previewActivityResult = buildActivity({ ...previewInput, cardLayout, statusDisplay });
+        previewsForLayout[statusDisplay] = previewActivity(previewActivityResult, statusDisplay, {
+          example: previewExample,
+        });
+      }
+      discordPreviews[cardLayout] = previewsForLayout;
     }
 
     return {

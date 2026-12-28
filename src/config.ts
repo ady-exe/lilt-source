@@ -8,13 +8,18 @@ export const LYRIC_DELAY_MIN = -5000;
 export const LYRIC_DELAY_MAX = 5000;
 
 /**
- * What leads the Discord status: the song, the lyric, or the app name. The
- * chosen content sits on the card's top line and, where Discord honours it,
- * after "Listening to…" in server and DM member lists.
+ * What follows "Listening to…" in server and DM member lists: the song, the
+ * lyric, or the Discord app name. This is independent of the activity card's
+ * layout, so a lyric-first card can still show the song title in member lists.
  */
 export const STATUS_DISPLAY_VALUES = ['song', 'lyric', 'app'] as const;
 export type StatusDisplay = (typeof STATUS_DISPLAY_VALUES)[number];
 export const DEFAULT_STATUS_DISPLAY: StatusDisplay = 'lyric';
+
+/** Which content sits on the activity card's top line (the other is below). */
+export const CARD_LAYOUT_VALUES = ['lyric', 'song'] as const;
+export type CardLayout = (typeof CARD_LAYOUT_VALUES)[number];
+export const DEFAULT_CARD_LAYOUT: CardLayout = 'lyric';
 
 export interface AppConfig {
   /** Discord application (client) ID. Empty turns Discord presence off. */
@@ -29,8 +34,10 @@ export interface AppConfig {
   instrumentalText: string;
   /** Positive values show lyrics later; negative values show them earlier. */
   lyricDelayMs: number;
-  /** Which content leads the activity card and the member-list status. */
+  /** What server and DM member lists show after "Listening to…". */
   statusDisplay: StatusDisplay;
+  /** Which content sits on top of the activity card: the lyric or the song. */
+  cardLayout: CardLayout;
 }
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -41,10 +48,15 @@ export const DEFAULT_CONFIG: AppConfig = {
   instrumentalText: DEFAULT_INSTRUMENTAL_TEXT,
   lyricDelayMs: 0,
   statusDisplay: DEFAULT_STATUS_DISPLAY,
+  cardLayout: DEFAULT_CARD_LAYOUT,
 };
 
 function isStatusDisplay(value: unknown): value is StatusDisplay {
   return typeof value === 'string' && (STATUS_DISPLAY_VALUES as readonly string[]).includes(value);
+}
+
+function isCardLayout(value: unknown): value is CardLayout {
+  return typeof value === 'string' && (CARD_LAYOUT_VALUES as readonly string[]).includes(value);
 }
 
 /**
@@ -63,6 +75,16 @@ function migrateStatusDisplay(value: unknown): StatusDisplay {
     default:
       return DEFAULT_STATUS_DISPLAY;
   }
+}
+
+/**
+ * Before 1.4.4 the member-list status also chose the card layout: "song" put
+ * the song on top, while "lyric" and "app" put the lyric on top. Configs
+ * without an explicit layout keep that old card.
+ */
+function migrateCardLayout(value: unknown, statusDisplay: StatusDisplay): CardLayout {
+  if (isCardLayout(value)) return value;
+  return statusDisplay === 'song' ? 'song' : DEFAULT_CARD_LAYOUT;
 }
 
 const DISCORD_ID_PATTERN = /^\d{17,20}$/;
@@ -84,6 +106,7 @@ export function normalizeConfig(raw: unknown): AppConfig {
   const delay = typeof raw.lyricDelayMs === 'number' && Number.isFinite(raw.lyricDelayMs)
     ? Math.round(raw.lyricDelayMs)
     : DEFAULT_CONFIG.lyricDelayMs;
+  const statusDisplay = migrateStatusDisplay(raw.statusDisplay);
 
   return {
     discordClientId: DISCORD_ID_PATTERN.test(discord) ? discord : DEFAULT_DISCORD_CLIENT_ID,
@@ -94,7 +117,8 @@ export function normalizeConfig(raw: unknown): AppConfig {
       ? Array.from(instrumental).slice(0, 128).join('')
       : DEFAULT_INSTRUMENTAL_TEXT,
     lyricDelayMs: clamp(delay, LYRIC_DELAY_MIN, LYRIC_DELAY_MAX),
-    statusDisplay: migrateStatusDisplay(raw.statusDisplay),
+    statusDisplay,
+    cardLayout: migrateCardLayout(raw.cardLayout, statusDisplay),
   };
 }
 
@@ -147,6 +171,13 @@ export function validateConfigPatch(input: unknown): Partial<AppConfig> {
       throw new UserError('Status display must be song, lyric or app.');
     }
     patch.statusDisplay = input.statusDisplay;
+  }
+
+  if ('cardLayout' in input) {
+    if (!isCardLayout(input.cardLayout)) {
+      throw new UserError('Card layout must be lyric or song.');
+    }
+    patch.cardLayout = input.cardLayout;
   }
 
   return patch;

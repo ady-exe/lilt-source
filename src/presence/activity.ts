@@ -1,4 +1,9 @@
-import { DEFAULT_STATUS_DISPLAY, type StatusDisplay } from '../config.ts';
+import {
+  DEFAULT_CARD_LAYOUT,
+  DEFAULT_STATUS_DISPLAY,
+  type CardLayout,
+  type StatusDisplay,
+} from '../config.ts';
 import type { Track } from '../types.ts';
 
 /** Discord Rich Presence limits. */
@@ -11,20 +16,19 @@ export const GITHUB_BUTTON_LABEL = 'View in GitHub';
 
 /**
  * Discord's status_display_type values: which activity field is shown after
- * "Listening to…" in server and DM member lists.
+ * "Listening to…" in server and DM member lists. 0 = app name, 1 = `state`,
+ * 2 = `details`.
  *
- * Lilt's two content choices ("song" and "lyric") always put the featured
- * content in `details`, so both use type 2 (details). "app" keeps the same
- * lyric-first card but asks Discord to show the app name instead (type 0).
- * Type 1 (state) is intentionally unused: it would show the bottom line while
- * the card still led with a different line, which is exactly the mismatch the
- * content choices remove.
+ * The member-list text is independent of the card layout. The song lives in
+ * `details` on a song-first card and in `state` on a lyric-first card, so the
+ * type follows whichever field holds the chosen content. Type 1 is used when
+ * the song is chosen for member lists while the lyric leads the card.
  */
-export const STATUS_DISPLAY_TYPE: Record<StatusDisplay, 0 | 1 | 2> = {
-  song: 2,
-  lyric: 2,
-  app: 0,
-};
+export function statusDisplayType(cardLayout: CardLayout, statusDisplay: StatusDisplay): 0 | 1 | 2 {
+  if (statusDisplay === 'app') return 0;
+  const songIsInDetails = cardLayout === 'song';
+  return (statusDisplay === 'song') === songIsInDetails ? 2 : 1;
+}
 
 /** Artwork-only updates wait while this many sends are in Discord's window. */
 export const ARTWORK_DEFER_MIN_SENDS = 2;
@@ -66,8 +70,10 @@ export interface ActivityInput {
   listenButton: boolean;
   links: boolean;
   instrumentalText: string;
-  /** Defaults to "lyric", the lyric-first layout. */
+  /** What member lists show after "Listening to…". Defaults to the lyric. */
   statusDisplay?: StatusDisplay;
+  /** Which line sits on top of the card. Defaults to the lyric-first layout. */
+  cardLayout?: CardLayout;
 }
 
 /** A small, display-ready description of the activity for the dashboard. */
@@ -118,34 +124,34 @@ function atLeastTwo(value: string, fallback: string): string {
 }
 
 /**
- * Build the activity shown on Discord. The preference picks what leads the
- * card and the member list:
+ * Build the activity shown on Discord. Two independent choices shape it:
  *
- * - `song`: the card always reads `Title — Artist` on top and the current
- *   lyric below. Member lists show the song.
- * - `lyric` (default): the card always reads the current lyric on top and
- *   `Title — Artist` below. Member lists show the lyric.
- * - `app`: the same lyric-first card as `lyric`, but member lists show the
- *   Discord app name ("Listening to Lilt") instead of the lyric.
+ * - `cardLayout` picks the physical order of the two card lines. `lyric`
+ *   (default) puts the current lyric on top with `Title — Artist` below;
+ *   `song` puts `Title — Artist` on top with the lyric below.
+ * - `statusDisplay` picks what server and DM member lists show after
+ *   "Listening to…": `lyric` (default), `song`, or `app` for the Discord app
+ *   name ("Listening to Lilt"). It never reorders the card lines.
  *
  * Discord accepts up to MAX_TEXT (128) characters per text field and lets each
  * interface decide how much fits on screen, so the full lyric is sent up to
  * that API limit rather than pre-clipped to an assumed card width. The layout
- * for each preference is fixed for the whole song: the title and lyric each
- * keep their own line, so they never swap places when a long lyric plays. The
- * cover art is the large image with no hover text, and when playing a progress
- * bar is attached from the current position.
+ * is fixed for the whole song: the title and lyric each keep their own line,
+ * so they never swap places when a long lyric plays. The cover art is the
+ * large image with no hover text, and when playing a progress bar is attached
+ * from the current position.
  */
 export function buildActivity(input: ActivityInput): ActivityResult {
   const display = input.statusDisplay ?? DEFAULT_STATUS_DISPLAY;
+  const layout = input.cardLayout ?? DEFAULT_CARD_LAYOUT;
   const title = tidy(input.track.title) || 'Unknown track';
   const artist = tidy(input.track.artist) || 'Unknown artist';
   const link = /^https:\/\//.test(input.track.url) ? input.track.url : '';
   const label = truncate(`${title} — ${artist}`, MAX_TEXT);
   const lyric = truncate(tidy(input.line) || tidy(input.instrumentalText) || '♪ ♪', MAX_TEXT);
 
-  const details = display === 'song' ? label : lyric;
-  const state = display === 'song' ? lyric : label;
+  const details = layout === 'song' ? label : lyric;
+  const state = layout === 'song' ? lyric : label;
 
   const safeDetails = atLeastTwo(truncate(details, MAX_TEXT), 'Lilt');
   const safeState = atLeastTwo(truncate(state, MAX_TEXT), '♪ ♪');
@@ -154,7 +160,7 @@ export function buildActivity(input: ActivityInput): ActivityResult {
     type: 2,
     details: safeDetails,
     state: safeState,
-    status_display_type: STATUS_DISPLAY_TYPE[display],
+    status_display_type: statusDisplayType(layout, display),
   };
 
   if (input.track.artworkUrl) {
@@ -198,8 +204,14 @@ export function previewActivity(
   const payload = result.payload;
   return {
     statusDisplay,
-    // Discord shows the app name for type 0 and `details` for type 2.
-    statusLine: statusDisplay === 'app' ? (options.appName ?? 'Lilt') : payload.details,
+    // The payload's status_display_type says which field Discord shows in
+    // member lists: 0 = app name, 1 = state, 2 = details.
+    statusLine:
+      payload.status_display_type === 0
+        ? (options.appName ?? 'Lilt')
+        : payload.status_display_type === 1
+          ? payload.state
+          : payload.details,
     details: payload.details,
     state: payload.state,
     artworkUrl: payload.assets?.large_image ?? null,
@@ -243,7 +255,9 @@ export function buildTestActivity(statusDisplay: StatusDisplay = DEFAULT_STATUS_
     type: 2,
     details: 'Lilt test — Discord RPC works',
     state: 'Play a song on Spotify to go live',
-    status_display_type: STATUS_DISPLAY_TYPE[statusDisplay],
+    // The test card has no song or lyric line, so only "app" differs: it asks
+    // Discord to show the app name instead of the details line.
+    status_display_type: statusDisplay === 'app' ? 0 : 2,
     buttons: [{ label: GITHUB_BUTTON_LABEL, url: PUBLIC_PAGE_URL }],
   };
   return {

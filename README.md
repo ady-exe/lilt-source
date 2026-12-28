@@ -10,21 +10,28 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
-Version **1.4.3** makes the dashboard preview's activity buttons real links
-(opening the song's Spotify page and the public Lilt page) and notes that
-Discord only shows activity buttons to **other people** viewing your profile,
-not on your own. It keeps 1.4.2's standalone instrumental text and
-always-present **View in GitHub** button, plus 1.4.1's full lyrics up to
-Discord's 128-character field limit,
-no album hover text, and busy dashboard port handling: a second Lilt opens the
-running dashboard, while another program on the port is reported with
-`LILT_PORT` guidance. It keeps 1.4.0's live **Discord status** preview, the
-content-based **Discord status text** preference (**Song**, **Lyric** or
-**App name**), links on both card lines, fixed card lines, four-second update
-spacing, actual **Spotify track pages** from the button and links, and artwork
-deferral. It still works with a **free Spotify account**: no Spotify Premium, no
-Spotify Developer application, no Client ID and no Spotify login. It reads the
-Spotify **desktop app's** Windows media session on the same PC.
+Version **1.4.4** separates the two things the old status-text presets tied
+together. **Activity card layout** (**Lyric first** or **Song first**) now
+picks which line sits on top of the Discord card, while **Member-list status
+text** (**Song**, **Lyric** or **App name**) independently picks what Discord
+shows after “Listening to…” in server and DM member lists. Every combination is
+possible — for example a song-first card with the lyric in member lists — and
+the dashboard preview updates as soon as either choice changes. Existing
+choices upgrade to the same card they had before.
+
+It keeps 1.4.3's clickable buttons in the dashboard preview (opening the song's
+Spotify page and the public Lilt page) along with the note that Discord only
+shows activity buttons to **other people** viewing your profile, not on your
+own. It keeps 1.4.2's standalone instrumental text and always-present **View in
+GitHub** button, plus 1.4.1's full lyrics up to Discord's 128-character field
+limit, no album hover text, and busy dashboard port handling: a second Lilt
+opens the running dashboard, while another program on the port is reported with
+`LILT_PORT` guidance. It keeps 1.4.0's live **Discord status** preview, links on
+both card lines, fixed card lines, four-second update spacing, actual **Spotify
+track pages** from the button and links, and artwork deferral. It still works
+with a **free Spotify account**: no Spotify Premium, no Spotify Developer
+application, no Client ID and no Spotify login. It reads the Spotify **desktop
+app's** Windows media session on the same PC.
 
 This is the private source repository. The public release repository
 ([`ady-exe/lilt`](https://github.com/ady-exe/lilt)) holds only the README, guide,
@@ -89,10 +96,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
    failed browser render reuse an existing `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.4.3`.
+   source repo, e.g. `git tag v1.4.4`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v1.4.3` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
+   release `v1.4.4` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
    `dist/LICENSE.txt`.
 
 The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
@@ -253,22 +260,28 @@ megabytes.
    local IPC pipe (`\\.\pipe\discord-ipc-N`, frames are
    `<op:u32le><len:u32le><json>`): handshake, READY, `SET_ACTIVITY`, ping/pong and
    automatic reconnection. `activity.ts` builds the activity payload with
-   application `type: 2`. The content-based `statusDisplay` preference picks one
-   fixed card layout and Discord's `status_display_type`:
-   - `song` — `details` = `Title — Artist`, `state` = the current lyric (up to
-     128 code points, ending in `…` if cut); `status_display_type` 2.
-   - `lyric` (default) — `details` = the current lyric (or planned grouped text)
-     up to the same 128-character field limit, `state` = `Title — Artist`;
-     `status_display_type` 2.
-   - `app` — the same lyric-first card as `lyric`, but `status_display_type` 0
-     so member lists show the app name instead.
-   (`STATUS_DISPLAY_TYPE`: `song` → 2, `lyric` → 2, `app` → 0; type 1 is
-   intentionally unused.) Each mode's two slots are fixed for the whole song:
-   the lyric and `Title — Artist` never swap places while playing, and a long
-   lyric stays on its own line rather than moving to the other line. Discord
-   only applies `status_display_type` to the text after "Listening to…" in
-   server and DM member lists; profile popouts and the full activity card always
-   show both fields. Both fields are padded to Discord's 2-character minimum and
+   application `type: 2`. Two independent preferences shape it:
+   - `cardLayout` picks the physical order of the two card lines. `lyric`
+     (default) puts the current lyric (or planned grouped text) in `details`
+     and `Title — Artist` in `state`; `song` puts `Title — Artist` in `details`
+     and the lyric in `state`. Each is capped at 128 code points (ending in
+     `…` if cut).
+   - `statusDisplay` picks Discord's `status_display_type` for server and DM
+     member lists: `lyric` (default), `song` or `app` (type 0, the Discord app
+     name). `statusDisplayType(cardLayout, statusDisplay)` maps the pair to
+     type 2 when the chosen content sits in `details`, type 1 when it sits in
+     `state`, and type 0 for `app`.
+   Either layout's two slots are fixed for the whole song: the lyric and
+   `Title — Artist` never swap places while playing, and a long lyric stays on
+   its own line rather than moving to the other line. Changing `statusDisplay`
+   never reorders the card, and changing `cardLayout` never changes the
+   member-list text. Discord only applies `status_display_type` to the text
+   after "Listening to…" in server and DM member lists; profile popouts and the
+   full activity card always show both fields. Configs from before 1.4.4 have
+   no `cardLayout`; they keep the card they had (`song` → `song`, otherwise
+   `lyric`). The dashboard's `discordPreviews` is nested as
+   `[cardLayout][statusDisplay]` so the preview can switch live between all six
+   combinations. Both fields are padded to Discord's 2-character minimum and
    capped at the same 128-code-point API limit (`MAX_TEXT`). Lilt sends the full
    text up to that limit and lets Discord clip it to fit the interface. Artwork
    is `assets.large_image` with no hover text (`large_text` is not sent), both
@@ -327,7 +340,7 @@ megabytes.
 
 | File | Contents |
 | --- | --- |
-| `config.json` | Discord Application ID and preferences, including `statusDisplay` (`song` \| `lyric` \| `app`, default `lyric`; legacy `details`/`state`/`name` are migrated on load to `song`/`lyric`/`app`). Safe to edit or delete while Lilt is stopped. |
+| `config.json` | Discord Application ID and preferences, including `cardLayout` (`lyric` \| `song`, default `lyric`) and `statusDisplay` (`song` \| `lyric` \| `app`, default `lyric`; legacy `details`/`state`/`name` are migrated on load to `song`/`lyric`/`app`, and configs without a layout keep the pre-1.4.4 card for their status choice). Safe to edit or delete while Lilt is stopped. |
 | `lilt.log` | Local plain-text diagnostic log; rotates to `lilt.log.old` past 512 KB. It records startup messages, the songs Lilt sees (`Now playing: artist — title`), play/pause and lookup results, so it can amount to a local listening history. It is never uploaded and can be deleted while Lilt is stopped. |
 | `secrets.json` | **No longer used.** Lilt 1.0 stored Spotify tokens here; `Store` deletes any leftover file on launch. |
 
@@ -370,7 +383,7 @@ megabytes.
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
-| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: now playing card with seek slider, Discord status text picker with live member-list and activity-card preview, connection and preference forms. |
+| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: now playing card with seek slider, separate activity card layout and member-list status text pickers with a live preview of all six combinations, connection and preference forms. |
 | `assets/icon.svg` | App icon / logo source. |
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |

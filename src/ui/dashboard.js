@@ -48,6 +48,7 @@
     prefLinks: byId('pref-links'),
     prefInstrumental: byId('pref-instrumental'),
     prefDelay: byId('pref-delay'),
+    cardLayoutInputs: document.querySelectorAll('input[name="pref-card-layout"]'),
     statusDisplayInputs: document.querySelectorAll('input[name="pref-status-display"]'),
     statusExamples: {
       song: byId('status-example-song'),
@@ -328,6 +329,13 @@
     return 'lyric';
   }
 
+  function selectedCardLayout() {
+    for (var i = 0; i < el.cardLayoutInputs.length; i++) {
+      if (el.cardLayoutInputs[i].checked) return el.cardLayoutInputs[i].value;
+    }
+    return 'lyric';
+  }
+
   function renderPreferences() {
     if (preferencesDirty) return;
     var config = state.config;
@@ -336,6 +344,10 @@
     el.prefLinks.checked = Boolean(config.links);
     if (document.activeElement !== el.prefInstrumental) el.prefInstrumental.value = config.instrumentalText;
     if (document.activeElement !== el.prefDelay) el.prefDelay.value = String(config.lyricDelayMs);
+    var wantedLayout = config.cardLayout || 'lyric';
+    for (var i = 0; i < el.cardLayoutInputs.length; i++) {
+      el.cardLayoutInputs[i].checked = el.cardLayoutInputs[i].value === wantedLayout;
+    }
     var wantedDisplay = config.statusDisplay || 'lyric';
     for (var i = 0; i < el.statusDisplayInputs.length; i++) {
       el.statusDisplayInputs[i].checked = el.statusDisplayInputs[i].value === wantedDisplay;
@@ -346,12 +358,24 @@
   // Rendering: Discord status preview
   // ---------------------------------------------------------------------------
 
-  var STATUS_NOTE = {
-    song: 'Song leads: the song stays on top and the lyric below. Discord shows as much of each line as fits. Member lists show “Listening to Song — Artist”.',
-    lyric:
-      'Lyric leads: the lyric stays on top, with the song below. Discord shows as much of each line as fits. Member lists show the lyric.',
-    app: 'Member lists show your Discord app’s name. The card stays lyric-first, the same as Lyric.',
+  var LAYOUT_NOTE = {
+    lyric: 'Lyric first: the lyric stays on top, with the song below.',
+    song: 'Song first: the song stays on top, with the lyric below.',
   };
+
+  var STATUS_TEXT_NOTE = {
+    song: 'Member lists show “Listening to Song — Artist”.',
+    lyric: 'Member lists show the lyric.',
+    app: 'Member lists show the app name (“Listening to Lilt”).',
+  };
+
+  function previewNote(layout, statusDisplay) {
+    return (
+      (LAYOUT_NOTE[layout] || '') +
+      ' Discord shows as much of each line as fits. ' +
+      (STATUS_TEXT_NOTE[statusDisplay] || '')
+    );
+  }
 
   var previewArtUrl = '';
   var previewArtToken = 0;
@@ -402,17 +426,22 @@
   function renderDiscordPreview() {
     if (!el.preview || !state.discordPreviews) return;
     var previews = state.discordPreviews;
+    var layout = selectedCardLayout();
     var display = selectedStatusDisplay();
     el.preview.dataset.display = display;
+    el.preview.dataset.layout = layout;
 
-    for (var mode in previews) {
-      if (!Object.prototype.hasOwnProperty.call(previews, mode)) continue;
-      var modePreview = previews[mode];
+    var previewsForLayout = previews[layout];
+    if (!previewsForLayout) return;
+
+    for (var mode in previewsForLayout) {
+      if (!Object.prototype.hasOwnProperty.call(previewsForLayout, mode)) continue;
+      var modePreview = previewsForLayout[mode];
       var exampleNode = el.statusExamples[mode];
       if (exampleNode && modePreview) setText(exampleNode, 'example-' + mode, modePreview.statusLine);
     }
 
-    var preview = previews[display];
+    var preview = previewsForLayout[display];
     if (!preview) return;
 
     var example = Boolean(preview.example);
@@ -425,7 +454,7 @@
     setText(el.memberStatus, 'memberStatus', preview.statusLine);
     setText(el.miniDetails, 'miniDetails', preview.details);
     setText(el.miniState, 'miniState', preview.state);
-    setText(el.previewNote, 'previewNote', STATUS_NOTE[display] || '');
+    setText(el.previewNote, 'previewNote', previewNote(layout, display));
 
     el.miniProgress.hidden = !preview.progress;
     renderPreviewButtons(preview.buttons || []);
@@ -875,6 +904,7 @@
       instrumentalText: el.prefInstrumental.value,
       lyricDelayMs: delay,
       statusDisplay: selectedStatusDisplay(),
+      cardLayout: selectedCardLayout(),
     };
 
     setButtonBusy(button, true, 'Saving…');
@@ -920,7 +950,13 @@
   });
   el.preferencesForm.addEventListener('change', function (event) {
     preferencesDirty = true;
-    if (state && event.target && event.target.name === 'pref-status-display') renderDiscordPreview();
+    if (
+      state &&
+      event.target &&
+      (event.target.name === 'pref-status-display' || event.target.name === 'pref-card-layout')
+    ) {
+      renderDiscordPreview();
+    }
   });
 
   document.addEventListener('visibilitychange', function () {

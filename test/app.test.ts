@@ -208,26 +208,31 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(initial.presence.artworkDeferred, false);
   assert.equal('redirectUri' in initial, false);
 
-  // With nothing playing the previews use a friendly example song.
+  // With nothing playing the previews use a friendly example song, for every
+  // combination of card layout and member-list status text.
   const idlePreviews = initial.discordPreviews;
-  assert.equal(idlePreviews.song.example, true);
-  assert.equal(idlePreviews.lyric.example, true);
-  assert.equal(idlePreviews.app.example, true);
   const previewLine = "I've been on my own for long enough";
-  assert.equal(idlePreviews.song.details, 'Blinding Lights — The Weeknd');
-  assert.equal(idlePreviews.song.state, previewLine, 'song mode sends the sample lyric in full');
-  assert.equal(idlePreviews.lyric.details, previewLine, 'lyric mode puts the same full line on top');
-  assert.equal(idlePreviews.lyric.state, 'Blinding Lights — The Weeknd');
-  assert.equal(idlePreviews.lyric.statusLine, previewLine);
-  assert.equal(idlePreviews.app.details, idlePreviews.lyric.details, 'app mode shares the lyric-first card');
-  assert.equal(idlePreviews.app.state, idlePreviews.lyric.state);
-  assert.equal(idlePreviews.app.statusLine, 'Lilt');
-  const sampleTrackUrl = 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b';
-  const githubButton = { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' };
-  for (const preview of Object.values(idlePreviews)) {
-    assert.equal(preview.progress, true);
-    assert.deepEqual(preview.buttons, [{ label: 'Listen on Spotify', url: sampleTrackUrl }, githubButton]);
-    assert.match(preview.artworkUrl ?? '', /^https:\/\//);
+  const previewSong = 'Blinding Lights — The Weeknd';
+  for (const layout of ['lyric', 'song'] as const) {
+    const lyricFirst = layout === 'lyric';
+    for (const statusDisplay of ['song', 'lyric', 'app'] as const) {
+      const preview = idlePreviews[layout][statusDisplay];
+      assert.equal(preview.example, true);
+      assert.equal(preview.statusDisplay, statusDisplay);
+      assert.equal(preview.details, lyricFirst ? previewLine : previewSong, `${layout} top line`);
+      assert.equal(preview.state, lyricFirst ? previewSong : previewLine, `${layout} bottom line`);
+      assert.equal(
+        preview.statusLine,
+        statusDisplay === 'app' ? 'Lilt' : statusDisplay === 'song' ? previewSong : previewLine,
+        `${layout}/${statusDisplay} member-list line`,
+      );
+      assert.equal(preview.progress, true);
+      assert.match(preview.artworkUrl ?? '', /^https:\/\//);
+      assert.deepEqual(preview.buttons, [
+        { label: 'Listen on Spotify', url: 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b' },
+        { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' },
+      ]);
+    }
   }
 
   // --- Settings validation ---------------------------------------------------
@@ -267,6 +272,11 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   const legacyStatusDisplay = await postJson(base, '/api/config', { statusDisplay: 'details' });
   assert.equal(legacyStatusDisplay.status, 400, 'the API takes the v1.4 content choices, not old field names');
   assert.match(await errorFrom(legacyStatusDisplay), /song, lyric or app/);
+
+  const badCardLayout = await postJson(base, '/api/config', { cardLayout: 'grid' });
+  assert.equal(badCardLayout.status, 400);
+  assert.match(await errorFrom(badCardLayout), /Card layout must be lyric or song/);
+  assert.equal((await getState()).config.cardLayout, 'lyric');
 
   // --- Seeking input checks before anything plays ---------------------------
   const getSeek = await fetch(`${base}/api/playback/seek`);
@@ -324,27 +334,32 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
 
   // The previews switch from the sample to the live track and its real art.
   const livePreviews = live.discordPreviews;
-  assert.equal(livePreviews.song.example, false);
-  assert.equal(livePreviews.lyric.example, false);
-  assert.equal(livePreviews.app.example, false);
-  assert.equal(livePreviews.song.details, 'Test Song — Test Artist');
-  assert.equal(livePreviews.song.state, 'First sung line');
-  assert.equal(livePreviews.song.statusLine, 'Test Song — Test Artist');
-  assert.equal(livePreviews.lyric.details, 'First sung line', 'a short lyric leads the card');
-  assert.equal(livePreviews.lyric.state, 'Test Song — Test Artist');
-  assert.equal(livePreviews.lyric.statusLine, 'First sung line');
-  assert.equal(livePreviews.app.details, 'First sung line');
-  assert.equal(livePreviews.app.state, 'Test Song — Test Artist');
-  assert.equal(livePreviews.app.statusLine, 'Lilt');
-  assert.equal(livePreviews.lyric.artworkUrl, 'https://img.test/cover/600x600bb.jpg');
-  assert.equal(livePreviews.lyric.progress, true);
-  assert.deepEqual(livePreviews.lyric.buttons, [
+  const liveSong = 'Test Song — Test Artist';
+  const liveLyric = 'First sung line';
+  const liveButtons = [
     {
       label: 'Listen on Spotify',
       url: `https://open.spotify.com/search/${encodeURIComponent('Test Artist Test Song')}`,
     },
     { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' },
-  ]);
+  ];
+  for (const layout of ['lyric', 'song'] as const) {
+    const lyricFirst = layout === 'lyric';
+    for (const statusDisplay of ['song', 'lyric', 'app'] as const) {
+      const preview = livePreviews[layout][statusDisplay];
+      assert.equal(preview.example, false);
+      assert.equal(preview.details, lyricFirst ? liveLyric : liveSong, `${layout} top line`);
+      assert.equal(preview.state, lyricFirst ? liveSong : liveLyric, `${layout} bottom line`);
+      assert.equal(
+        preview.statusLine,
+        statusDisplay === 'app' ? 'Lilt' : statusDisplay === 'song' ? liveSong : liveLyric,
+        `${layout}/${statusDisplay} member-list line`,
+      );
+      assert.equal(preview.artworkUrl, 'https://img.test/cover/600x600bb.jpg');
+      assert.equal(preview.progress, true);
+      assert.deepEqual(preview.buttons, liveButtons);
+    }
+  }
 
   // --- Preferences and lyric delay ------------------------------------------
   const delayedResponse = await postJson(base, '/api/config', { lyricDelayMs: 3000 });
@@ -360,6 +375,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     links: false,
     instrumentalText: 'La la',
     statusDisplay: 'app',
+    cardLayout: 'song',
   });
   assert.equal(prefsResponse.status, 200);
   const prefs = (await prefsResponse.json()) as DashboardState;
@@ -371,15 +387,28 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     instrumentalText: 'La la',
     lyricDelayMs: 0,
     statusDisplay: 'app',
+    cardLayout: 'song',
   });
   assert.equal(prefs.nowPlaying?.lyrics.line, 'First sung line');
-  assert.equal(prefs.discordPreviews.app.example, false);
-  assert.deepEqual(
-    prefs.discordPreviews.app.buttons,
-    [{ label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' }],
-    'the preview hides only the disabled Spotify button',
-  );
-  assert.deepEqual(prefs.discordPreviews.song.buttons, [{ label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' }]);
+  // A song-first card with app-name member status: the card lines follow the
+  // layout while the member-list text follows its own choice.
+  assert.equal(prefs.discordPreviews.song.app.example, false);
+  assert.equal(prefs.discordPreviews.song.app.details, 'Test Song — Test Artist');
+  assert.equal(prefs.discordPreviews.song.app.state, 'First sung line');
+  assert.equal(prefs.discordPreviews.song.app.statusLine, 'Lilt');
+  assert.equal(prefs.discordPreviews.song.lyric.statusLine, 'First sung line');
+  assert.equal(prefs.discordPreviews.lyric.song.statusLine, 'Test Song — Test Artist');
+  assert.equal(prefs.discordPreviews.lyric.song.details, 'First sung line', 'the other layout keeps the lyric on top');
+  const githubOnly = [{ label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' }];
+  for (const layout of ['lyric', 'song'] as const) {
+    for (const statusDisplay of ['song', 'lyric', 'app'] as const) {
+      assert.deepEqual(
+        prefs.discordPreviews[layout][statusDisplay].buttons,
+        githubOnly,
+        `the preview hides only the disabled Spotify button (${layout}/${statusDisplay})`,
+      );
+    }
+  }
   assert.deepEqual(store.loadConfig(), prefs.config);
 
   // Further samples of the same song reuse the cached lyrics and artwork.
@@ -423,7 +452,8 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   const duringAd = await getState();
   assert.equal(duringAd.nowPlaying, null);
   assert.equal(duringAd.spotify.detected, true, 'Spotify desktop is still there during an ad');
-  assert.equal(duringAd.discordPreviews.lyric.example, true, 'previews fall back to the sample while nothing plays');
+  assert.equal(duringAd.discordPreviews.lyric.lyric.example, true, 'previews fall back to the sample while nothing plays');
+  assert.equal(duringAd.discordPreviews.song.lyric.example, true, 'every layout falls back to the sample too');
 
   source.emit({ found: false, state: 'none', title: '', artist: '', album: '', positionMs: 0, durationMs: 0, sampledAt: 0 });
   await waitFor(async () => {
@@ -647,8 +677,11 @@ test('LiltApp puts the actual Spotify track page on the activity and dashboard w
     { label: 'Listen on Spotify', url: resolvedUrl },
     { label: 'View in GitHub', url: 'https://github.com/ady-exe/lilt' },
   ];
-  assert.deepEqual(state.discordPreviews.lyric.buttons, expectedButtons);
-  assert.deepEqual(state.discordPreviews.song.buttons, expectedButtons);
+  for (const layout of ['lyric', 'song'] as const) {
+    for (const statusDisplay of ['song', 'lyric', 'app'] as const) {
+      assert.deepEqual(state.discordPreviews[layout][statusDisplay].buttons, expectedButtons);
+    }
+  }
 });
 
 test('probeRunningLilt only trusts a service that identifies itself as Lilt', async (t) => {

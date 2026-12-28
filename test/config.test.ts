@@ -25,6 +25,7 @@ test('DEFAULT_CONFIG has sensible defaults', () => {
     instrumentalText: '♪ ♪',
     lyricDelayMs: 0,
     statusDisplay: 'lyric',
+    cardLayout: 'lyric',
   });
 });
 
@@ -41,6 +42,7 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     instrumentalText: '   ',
     lyricDelayMs: Number.NaN,
     statusDisplay: 'banner',
+    cardLayout: 'grid',
   });
   assert.deepEqual(cleaned, {
     discordClientId: DISCORD_ID,
@@ -50,10 +52,12 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     instrumentalText: DEFAULT_INSTRUMENTAL_TEXT,
     lyricDelayMs: 0,
     statusDisplay: 'lyric',
+    cardLayout: 'lyric',
   });
 
-  // Config files without the preference get the current default.
+  // Config files without the preference get the current defaults.
   assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).statusDisplay, 'lyric');
+  assert.equal(normalizeConfig({ discordClientId: DISCORD_ID }).cardLayout, 'lyric');
   // The v1.3 field names carry over to the v1.4 content choices.
   assert.equal(normalizeConfig({ statusDisplay: 'details' }).statusDisplay, 'song');
   assert.equal(normalizeConfig({ statusDisplay: 'state' }).statusDisplay, 'lyric');
@@ -62,6 +66,22 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
   assert.equal(normalizeConfig({ statusDisplay: 'lyric' }).statusDisplay, 'lyric');
   assert.equal(normalizeConfig({ statusDisplay: 'app' }).statusDisplay, 'app');
   assert.equal(normalizeConfig({ statusDisplay: 1 }).statusDisplay, 'lyric');
+
+  // Before 1.4.4 the status choice also picked the card layout, and upgrades
+  // keep the card those users already had.
+  assert.equal(normalizeConfig({ statusDisplay: 'details' }).cardLayout, 'song');
+  assert.equal(normalizeConfig({ statusDisplay: 'song' }).cardLayout, 'song');
+  assert.equal(normalizeConfig({ statusDisplay: 'state' }).cardLayout, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 'lyric' }).cardLayout, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 'name' }).cardLayout, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 'app' }).cardLayout, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 1 }).cardLayout, 'lyric');
+  // Explicit layouts are independent of the member-list status text.
+  assert.equal(normalizeConfig({ statusDisplay: 'song', cardLayout: 'lyric' }).cardLayout, 'lyric');
+  assert.equal(normalizeConfig({ statusDisplay: 'lyric', cardLayout: 'song' }).cardLayout, 'song');
+  assert.equal(normalizeConfig({ statusDisplay: 'app', cardLayout: 'song' }).cardLayout, 'song');
+  assert.equal(normalizeConfig({ cardLayout: 'song' }).statusDisplay, 'lyric');
+  assert.equal(normalizeConfig({ cardLayout: 'sideways' }).cardLayout, 'lyric');
 });
 
 test('normalizeConfig ignores the old Spotify Client ID from Lilt 1.0 settings', () => {
@@ -100,6 +120,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     instrumentalText: '  ~ ~  ',
     lyricDelayMs: 250,
     statusDisplay: 'app',
+    cardLayout: 'song',
   });
   assert.deepEqual(patch, {
     discordClientId: DISCORD_ID,
@@ -109,6 +130,7 @@ test('validateConfigPatch accepts a full, valid update', () => {
     instrumentalText: '~ ~',
     lyricDelayMs: 250,
     statusDisplay: 'app',
+    cardLayout: 'song',
   });
 });
 
@@ -145,6 +167,13 @@ test('validateConfigPatch produces friendly errors for bad input', () => {
   }
   for (const bad of ['banner', 'Song', 'name', 'state', 'details', '', 0, 2, null, undefined]) {
     assert.throws(() => validateConfigPatch({ statusDisplay: bad }), /song, lyric or app/);
+  }
+
+  for (const layout of ['lyric', 'song'] as const) {
+    assert.deepEqual(validateConfigPatch({ cardLayout: layout }), { cardLayout: layout });
+  }
+  for (const bad of ['app', 'Song', 'Lyric', 'grid', '', 0, 1, null, undefined]) {
+    assert.throws(() => validateConfigPatch({ cardLayout: bad }), /Card layout must be lyric or song/);
   }
 });
 

@@ -95,7 +95,7 @@ test('optional Spotify button and links follow preferences while View in GitHub 
   assert.equal('state_url' in insecure.payload, false);
   assert.equal('assets' in insecure.payload, false);
 
-  const song = buildActivity(input({ statusDisplay: 'song', listenButton: false }));
+  const song = buildActivity(input({ cardLayout: 'song', listenButton: false }));
   assert.deepEqual(song.payload.buttons, [{ label: 'View in GitHub', url: PUBLIC_PAGE_URL }]);
   assert.equal(song.payload.details, LABEL);
   assert.equal(song.payload.state, 'Hello world', 'the button never changes the lyric fields');
@@ -117,7 +117,7 @@ test('buildActivity leaves the album out of the cover art', () => {
   const noAlbum = buildActivity(input({ track: { ...track, album: '  ' } }));
   assert.equal('large_text' in (noAlbum.payload.assets ?? {}), false);
 
-  const nothing = buildActivity(input({ statusDisplay: 'song', track: { ...track, title: '  ', artist: '', album: '' } }));
+  const nothing = buildActivity(input({ cardLayout: 'song', track: { ...track, title: '  ', artist: '', album: '' } }));
   assert.equal(nothing.payload.details, 'Unknown track — Unknown artist');
   assert.equal(nothing.payload.state, 'Hello world');
 
@@ -141,7 +141,7 @@ test('buildActivity pads short text to Discord\'s two-character minimum', () => 
   const nothing = buildActivity(input({ line: '   ', instrumentalText: '   ' }));
   assert.equal(nothing.payload.details, '♪ ♪');
 
-  const songEmpty = buildActivity(input({ statusDisplay: 'song', line: '', instrumentalText: '  ♪  ' }));
+  const songEmpty = buildActivity(input({ cardLayout: 'song', line: '', instrumentalText: '  ♪  ' }));
   assert.equal(songEmpty.payload.details, LABEL);
   assert.equal(songEmpty.payload.state, '♪ ');
 });
@@ -179,26 +179,26 @@ test('a lyric is sent whole up to the 128-character Discord limit', () => {
   assert.equal(emoji.payload.state, LABEL);
 });
 
-test('song mode keeps the song and artist on top and sends the lyric below', () => {
-  const short = buildActivity(input({ statusDisplay: 'song', line: 'Hello world' }));
+test('song-first layout keeps the song and artist on top and sends the lyric below', () => {
+  const short = buildActivity(input({ cardLayout: 'song', line: 'Hello world' }));
   assert.equal(short.payload.details, LABEL);
   assert.equal(short.payload.state, 'Hello world');
   assert.equal('large_text' in (short.payload.assets ?? {}), false);
 
-  const long = buildActivity(input({ statusDisplay: 'song', line: LONG_LYRIC }));
+  const long = buildActivity(input({ cardLayout: 'song', line: LONG_LYRIC }));
   assert.equal(long.payload.details, LABEL, 'the top line never swaps with the lyric');
   assert.equal(long.payload.state, LONG_LYRIC, 'the lyric is sent whole up to the API limit');
   assert.equal('large_text' in (long.payload.assets ?? {}), false);
 
-  const exact = buildActivity(input({ statusDisplay: 'song', line: 'a'.repeat(MAX_TEXT) }));
+  const exact = buildActivity(input({ cardLayout: 'song', line: 'a'.repeat(MAX_TEXT) }));
   assert.equal(exact.payload.state, 'a'.repeat(MAX_TEXT), 'a lyric that exactly fits is not clipped');
 
-  const clipped = buildActivity(input({ statusDisplay: 'song', line: 'c'.repeat(MAX_TEXT + 1) }));
+  const clipped = buildActivity(input({ cardLayout: 'song', line: 'c'.repeat(MAX_TEXT + 1) }));
   assert.equal(Array.from(clipped.payload.state).length, MAX_TEXT);
   assert.ok(clipped.payload.state.endsWith('…'));
 });
 
-test('lyric mode leads with the lyric and puts the song below', () => {
+test('lyric-first layout leads with the lyric and puts the song below', () => {
   const short = buildActivity(input({ line: 'Hello world' }));
   assert.equal(short.payload.details, 'Hello world');
   assert.equal(short.payload.state, LABEL);
@@ -210,7 +210,7 @@ test('lyric mode leads with the lyric and puts the song below', () => {
   assert.equal('large_text' in (full.payload.assets ?? {}), false);
 
   const app = buildActivity(input({ statusDisplay: 'app', line: LONG_LYRIC }));
-  assert.equal(app.payload.details, full.payload.details, 'app mode shares the lyric-first card');
+  assert.equal(app.payload.details, full.payload.details, 'app status text shares the lyric-first card');
   assert.equal(app.payload.state, full.payload.state);
   assert.equal(app.payload.status_display_type, 0);
 });
@@ -236,8 +236,8 @@ test('a long lyric stays on its own line and never swaps places with the song', 
   assert.equal(app.payload.status_display_type, 0);
   assert.equal('large_text' in (app.payload.assets ?? {}), false);
 
-  const song = buildActivity(input({ statusDisplay: 'song', line: LONG_LYRIC }));
-  assert.equal(song.payload.details, LABEL, 'song mode keeps the title on top');
+  const song = buildActivity(input({ cardLayout: 'song', line: LONG_LYRIC }));
+  assert.equal(song.payload.details, LABEL, 'song-first layout keeps the title on top');
   assert.equal(song.payload.state, LONG_LYRIC, 'and the same full lyric below');
   assert.equal('large_text' in (song.payload.assets ?? {}), false);
 });
@@ -251,7 +251,7 @@ test('a very long or emoji lyric is clipped on its own line without breaking sur
   assert.equal(long.payload.details_url, track.url);
   assert.equal(long.payload.state_url, track.url);
 
-  const emoji = buildActivity(input({ line: '😀'.repeat(300), statusDisplay: 'song' }));
+  const emoji = buildActivity(input({ line: '😀'.repeat(300), cardLayout: 'song' }));
   assert.equal(Array.from(emoji.payload.state).length, MAX_TEXT);
   assert.equal(emoji.payload.state.length, (MAX_TEXT - 1) * 2 + 1, 'no broken surrogate pairs');
   assert.equal(emoji.payload.details, LABEL);
@@ -267,7 +267,7 @@ test('buildActivity truncates long titles at the API limit and sends long lyrics
   assert.ok(lyricFirst.payload.state.endsWith('…'));
   assert.equal('large_text' in (lyricFirst.payload.assets ?? {}), false);
 
-  const songFirst = buildActivity(input({ track: longTrack, line: 'Short lyric', statusDisplay: 'song' }));
+  const songFirst = buildActivity(input({ track: longTrack, line: 'Short lyric', cardLayout: 'song' }));
   assert.equal(Array.from(songFirst.payload.details).length, MAX_TEXT);
   assert.ok(songFirst.payload.details.endsWith('…'));
   assert.equal(songFirst.payload.state, 'Short lyric');
@@ -301,29 +301,60 @@ test('the signature ignores timestamps but tracks what is shown', () => {
   const app = buildActivity(input({ statusDisplay: 'app' }));
   assert.notEqual(base.signature, app.signature, 'the member-list choice is part of what is shown');
 
-  const song = buildActivity(input({ statusDisplay: 'song' }));
-  assert.notEqual(base.signature, song.signature, 'a different card layout is a different activity');
+  const songStatus = buildActivity(input({ statusDisplay: 'song' }));
+  assert.notEqual(base.signature, songStatus.signature, 'a different member-list choice is a different activity');
+
+  const songCard = buildActivity(input({ cardLayout: 'song' }));
+  assert.notEqual(base.signature, songCard.signature, 'a different card layout is a different activity');
 });
 
-test('buildActivity maps the three display choices to the right layouts and status_display_type', () => {
-  const lyric = buildActivity(input({ statusDisplay: 'lyric' }));
-  const app = buildActivity(input({ statusDisplay: 'app' }));
-  const song = buildActivity(input({ statusDisplay: 'song' }));
-  const fallback = buildActivity(input());
+test('card layout and member-list status text are independent choices', () => {
+  // statusDisplayType: 0 = app name, 1 = state, 2 = details.
+  // Lyric-first card: details = lyric, state = song.
+  assert.equal(buildActivity(input()).payload.status_display_type, 2, 'default: lyric on top and in member lists');
+  assert.equal(buildActivity(input({ cardLayout: 'lyric', statusDisplay: 'lyric' })).payload.status_display_type, 2);
+  assert.equal(buildActivity(input({ cardLayout: 'lyric', statusDisplay: 'song' })).payload.status_display_type, 1);
+  assert.equal(buildActivity(input({ cardLayout: 'lyric', statusDisplay: 'app' })).payload.status_display_type, 0);
 
-  assert.equal(fallback.payload.status_display_type, 2, 'lyric is the default');
-  assert.equal(lyric.payload.status_display_type, 2, 'lyric leads with details');
-  assert.equal(song.payload.status_display_type, 2, 'song leads with details');
-  assert.equal(app.payload.status_display_type, 0, 'app name is selected by type 0');
+  // Song-first card: details = song, state = lyric.
+  assert.equal(buildActivity(input({ cardLayout: 'song', statusDisplay: 'song' })).payload.status_display_type, 2);
+  assert.equal(buildActivity(input({ cardLayout: 'song', statusDisplay: 'lyric' })).payload.status_display_type, 1);
+  assert.equal(buildActivity(input({ cardLayout: 'song', statusDisplay: 'app' })).payload.status_display_type, 0);
 
-  assert.equal(app.payload.details, lyric.payload.details);
-  assert.equal(app.payload.state, lyric.payload.state);
-  assert.equal('large_text' in (app.payload.assets ?? {}), false);
-  assert.notEqual(app.signature, lyric.signature, 'app and lyric differ in the member list');
+  // Member-list choices never reorder the card lines.
+  const lyricFirst = buildActivity(input({ line: 'Hello world' }));
+  for (const statusDisplay of ['song', 'lyric', 'app'] as const) {
+    const result = buildActivity(input({ cardLayout: 'lyric', statusDisplay, line: 'Hello world' }));
+    assert.equal(result.payload.details, lyricFirst.payload.details, `lyric stays on top for ${statusDisplay}`);
+    assert.equal(result.payload.state, lyricFirst.payload.state, `song stays below for ${statusDisplay}`);
+    assert.equal('large_text' in (result.payload.assets ?? {}), false);
+  }
 
-  assert.equal(song.payload.details, LABEL);
-  assert.equal(song.payload.state, 'Hello world');
-  assert.notEqual(song.signature, lyric.signature);
+  // Card layout never changes which content member lists show.
+  for (const cardLayout of ['lyric', 'song'] as const) {
+    const songResult = buildActivity(input({ cardLayout, statusDisplay: 'song', line: 'Hello world' }));
+    const lyricResult = buildActivity(input({ cardLayout, statusDisplay: 'lyric', line: 'Hello world' }));
+    const appResult = buildActivity(input({ cardLayout, statusDisplay: 'app', line: 'Hello world' }));
+    assert.equal((songResult.payload.status_display_type === 2 ? songResult.payload.details : songResult.payload.state), LABEL);
+    assert.equal((lyricResult.payload.status_display_type === 2 ? lyricResult.payload.details : lyricResult.payload.state), 'Hello world');
+    assert.equal(appResult.payload.status_display_type, 0);
+    assert.equal('large_text' in (appResult.payload.assets ?? {}), false);
+  }
+
+  // The key combination from the old presets: a song-first card that still
+  // shows the lyric after "Listening to…" in member lists.
+  const mixed = buildActivity(input({ cardLayout: 'song', statusDisplay: 'lyric', line: 'Hello world' }));
+  assert.equal(mixed.payload.details, LABEL, 'song on top');
+  assert.equal(mixed.payload.state, 'Hello world', 'lyric below');
+  assert.equal(mixed.payload.status_display_type, 1, 'member lists show the state field, which holds the lyric');
+
+  const mixedSong = buildActivity(input({ cardLayout: 'lyric', statusDisplay: 'song', line: 'Hello world' }));
+  assert.equal(mixedSong.payload.details, 'Hello world', 'lyric on top');
+  assert.equal(mixedSong.payload.state, LABEL, 'song below');
+  assert.equal(mixedSong.payload.status_display_type, 1, 'member lists show the state field, which holds the song');
+
+  assert.notEqual(mixed.signature, mixedSong.signature);
+  assert.notEqual(buildActivity(input({ cardLayout: 'song' })).signature, buildActivity(input({ statusDisplay: 'song' })).signature);
 });
 
 test('previewActivity describes the member-list line, card lines and extras', () => {
@@ -342,10 +373,29 @@ test('previewActivity describes the member-list line, card lines and extras', ()
     example: false,
   });
 
-  const song = previewActivity(buildActivity(input({ line: 'Hello world', statusDisplay: 'song' })), 'song');
+  const song = previewActivity(
+    buildActivity(input({ line: 'Hello world', cardLayout: 'song', statusDisplay: 'song' })),
+    'song',
+  );
   assert.equal(song.statusLine, LABEL);
   assert.equal(song.details, LABEL);
   assert.equal(song.state, 'Hello world');
+
+  const lyricCardSongStatus = previewActivity(
+    buildActivity(input({ line: 'Hello world', cardLayout: 'lyric', statusDisplay: 'song' })),
+    'song',
+  );
+  assert.equal(lyricCardSongStatus.statusLine, LABEL, 'member lists show the song while the lyric stays on top');
+  assert.equal(lyricCardSongStatus.details, 'Hello world');
+  assert.equal(lyricCardSongStatus.state, LABEL);
+
+  const songCardLyricStatus = previewActivity(
+    buildActivity(input({ line: 'Hello world', cardLayout: 'song', statusDisplay: 'lyric' })),
+    'lyric',
+  );
+  assert.equal(songCardLyricStatus.statusLine, 'Hello world', 'member lists show the lyric while the song stays on top');
+  assert.equal(songCardLyricStatus.details, LABEL);
+  assert.equal(songCardLyricStatus.state, 'Hello world');
 
   const long = previewActivity(buildActivity(input({ line: LONG_LYRIC })), 'lyric');
   assert.equal(long.statusLine, LONG_LYRIC, 'the member list and top line share the full lyric');
@@ -358,6 +408,14 @@ test('previewActivity describes the member-list line, card lines and extras', ()
   assert.equal(app.statusLine, 'Lilt', 'the app choice shows the Discord application name');
   assert.equal(app.details, 'Hello world');
   assert.equal(app.example, true);
+
+  const appSongFirst = previewActivity(
+    buildActivity(input({ cardLayout: 'song', statusDisplay: 'app', line: 'Hello world' })),
+    'app',
+  );
+  assert.equal(appSongFirst.statusLine, 'Lilt', 'app status text works with either card layout');
+  assert.equal(appSongFirst.details, LABEL);
+  assert.equal(appSongFirst.state, 'Hello world');
 
   const plain = previewActivity(
     buildActivity(
