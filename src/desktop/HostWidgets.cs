@@ -671,22 +671,23 @@ namespace LiltDesktop
 
                 string shownTitle = playing && title.Length > 0 ? title : "Nothing playing";
                 string shownArtist = playing && artist.Length > 0 ? artist : "Start a song in Spotify";
-                WidgetDraw.DrawLabel(g, shownTitle, titleFont, new Rectangle((int)textLeft, (int)(25f * s), (int)textWidth, (int)(26f * s)), playing ? Color.FromArgb(248, 243, 236) : Color.FromArgb(170, 176, 195), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                WidgetDraw.DrawLabel(g, shownArtist, artistFont, new Rectangle((int)textLeft, (int)(51f * s), (int)textWidth, (int)(18f * s)), Color.FromArgb(169, 175, 198), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                WidgetDraw.DrawLabel(g, shownTitle, titleFont, new Rectangle((int)textLeft, (int)(26f * s), (int)textWidth, (int)(24f * s)), playing ? Color.FromArgb(248, 243, 236) : Color.FromArgb(170, 176, 195), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                WidgetDraw.DrawLabel(g, shownArtist, artistFont, new Rectangle((int)textLeft, (int)(50f * s), (int)textWidth, (int)(16f * s)), Color.FromArgb(169, 175, 198), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
 
-                // Transport controls, left aligned under the text.
-                RectangleF prevRect = new RectangleF(122f * s, 72f * s, 28f * s, 28f * s);
+                // Transport controls: a compact 34 px play/pause circle sits below
+                // the artist line with a clear gap, flanked by 26 px skip buttons.
+                RectangleF prevRect = new RectangleF(124f * s, 74f * s, 26f * s, 26f * s);
                 DrawControlButton(g, prevRect, canPrevious && playing, 0, hover == 0, false, 0.5f);
-                RectangleF playRect = new RectangleF(155f * s, 65f * s, 40f * s, 40f * s);
+                RectangleF playRect = new RectangleF(157f * s, 70f * s, 34f * s, 34f * s);
                 DrawControlButton(g, playRect, canPlayPause && playing, isPlaying ? 2 : 1, hover == 1, true, 0.46f);
-                RectangleF nextRect = new RectangleF(200f * s, 72f * s, 28f * s, 28f * s);
+                RectangleF nextRect = new RectangleF(198f * s, 74f * s, 26f * s, 26f * s);
                 DrawControlButton(g, nextRect, canNext && playing, 3, hover == 2, false, 0.5f);
 
                 // Elapsed / total time at the right of the controls.
                 string timeText = durationMs > 0
                     ? WidgetDraw.FormatTime(CurrentPositionMs()) + " / " + WidgetDraw.FormatTime(durationMs)
                     : "";
-                WidgetDraw.DrawLabel(g, timeText, timeFont, new Rectangle((int)(236f * s), (int)(73f * s), (int)((RightEdge - 236f) * s), (int)(26f * s)), Color.FromArgb(156, 163, 186), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                WidgetDraw.DrawLabel(g, timeText, timeFont, new Rectangle((int)(236f * s), (int)(74f * s), (int)((RightEdge - 236f) * s), (int)(26f * s)), Color.FromArgb(156, 163, 186), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
 
             // Progress line under the text column.
@@ -809,9 +810,9 @@ namespace LiltDesktop
             float lx = clientPoint.X / scale;
             float ly = clientPoint.Y / scale;
             if (new RectangleF(334f, 4f, 32f, 26f).Contains(lx, ly)) return 3;
-            if (new RectangleF(117f, 66f, 33f, 38f).Contains(lx, ly)) return 0;
-            if (new RectangleF(151f, 61f, 48f, 46f).Contains(lx, ly)) return 1;
-            if (new RectangleF(200f, 66f, 34f, 38f).Contains(lx, ly)) return 2;
+            if (new RectangleF(119f, 68f, 33f, 36f).Contains(lx, ly)) return 0;
+            if (new RectangleF(153f, 66f, 42f, 42f).Contains(lx, ly)) return 1;
+            if (new RectangleF(197f, 68f, 33f, 36f).Contains(lx, ly)) return 2;
             return -1;
         }
 

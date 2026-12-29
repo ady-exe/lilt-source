@@ -175,6 +175,9 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(app, /toast\.Present\(snapshot\.Title, snapshot\.Artist, url, cached, lift, snapshot\.Accent\)/);
   assert.match(widgets, /private const float LogicalWidth = 376f/);
   assert.match(widgets, /private const float LogicalHeight = 120f/);
+  // 2.4.2: compact 34 px play button below the artist line (no overlap).
+  assert.match(widgets, /new RectangleF\(157f \* s, 70f \* s, 34f \* s, 34f \* s\)/);
+  assert.match(widgets, /new RectangleF\(153f, 66f, 42f, 42f\)/);
   assert.match(widgets, /public void Present\(string newTitle, string newArtist, string url, Image cached, int lift, string accent\)/);
   assert.match(widgets, /RegisterHotKey\(/);
   assert.match(widgets, /UnregisterHotKey\(/);
