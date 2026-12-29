@@ -47,6 +47,7 @@ export interface ListeningHistoryEntry {
   title: string;
   artist: string;
   album: string;
+  artworkUrl: string;
   startedAt: number;
   listenedMs: number;
   durationMs: number;
@@ -120,6 +121,7 @@ interface ActiveSession {
   title: string;
   artist: string;
   album: string;
+  artworkUrl: string;
   durationMs: number;
   startedAt: number;
   listenedMs: number;
@@ -179,6 +181,7 @@ const SCHEMA_V1 = `
     title TEXT NOT NULL,
     artist TEXT NOT NULL,
     album TEXT NOT NULL DEFAULT '',
+    artwork_url TEXT NOT NULL DEFAULT '',
     duration_ms INTEGER NOT NULL DEFAULT 0,
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
@@ -442,6 +445,7 @@ export class StatisticsService {
     try {
       db.exec('PRAGMA busy_timeout = 2000;');
       this.migrate(db);
+      this.ensureArtworkColumn(db);
       this.recoverUnfinishedPlays(db);
     } catch (error) {
       try {
@@ -558,6 +562,39 @@ export class StatisticsService {
     this.currentSchemaVersion = Math.max(version, STATS_SCHEMA_VERSION);
   }
 
+  /**
+   * Older databases have no artwork column yet. Adding it is backward
+   * compatible with existing rows (they simply show the music-note fallback),
+   * so the schema version stays at 1.
+   */
+  private ensureArtworkColumn(db: DatabaseSync): void {
+    const columns = db.prepare('PRAGMA table_info(plays)').all();
+    let found = false;
+    for (const column of columns) {
+      if (stringValue(column.name) === 'artwork_url') {
+        found = true;
+        break;
+      }
+    }
+    if (!found) db.exec("ALTER TABLE plays ADD COLUMN artwork_url TEXT NOT NULL DEFAULT ''");
+  }
+
+  /** Store cover art for the current play and any earlier plays of the same track. */
+  setArtwork(trackId: string, artworkUrl: string): void {
+    const db = this.db;
+    if (!db || this.schemaTooNew || !trackId || !artworkUrl) return;
+    try {
+      const result = db
+        .prepare("UPDATE plays SET artwork_url = ? WHERE track_key = ? AND artwork_url <> ?")
+        .run(artworkUrl, trackId, artworkUrl);
+      if (this.active && this.active.trackId === trackId) this.active.artworkUrl = artworkUrl;
+      if (Number(result.changes) > 0) this.revision++;
+      this.backupNow(false);
+    } catch (error) {
+      this.recordWriteFailure('Could not save cover art for a listening history entry', error);
+    }
+  }
+
   private recoverUnfinishedPlays(db: DatabaseSync): void {
     // Lilt closed or crashed mid-song. Keep the time already checkpointed and
     // treat the play as finished rather than dropping it (or leaving it open).
@@ -595,8 +632,8 @@ export class StatisticsService {
     try {
       const result = db
         .prepare(
-          `INSERT INTO plays (track_key, artist_key, title, artist, album, duration_ms, started_at, listened_ms, completed)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+          `INSERT INTO plays (track_key, artist_key, title, artist, album, artwork_url, duration_ms, started_at, listened_ms, completed)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
         )
         .run(
           track.id,
@@ -604,6 +641,7 @@ export class StatisticsService {
           track.title,
           track.artist,
           track.album,
+          track.artworkUrl || '',
           Math.max(0, Math.round(track.durationMs)),
           Math.round(now),
         );
@@ -613,6 +651,7 @@ export class StatisticsService {
         title: track.title,
         artist: track.artist,
         album: track.album,
+        artworkUrl: track.artworkUrl || '',
         durationMs: Math.max(0, Math.round(track.durationMs)),
         startedAt: now,
         listenedMs: 0,
@@ -756,7 +795,7 @@ export class StatisticsService {
 
       const historyRows = db
         .prepare(
-          `SELECT id, title, artist, album, started_at, listened_ms, duration_ms, completed
+          `SELECT id, title, artist, album, artwork_url, started_at, listened_ms, duration_ms, completed
            FROM plays WHERE listened_ms >= ?
            ORDER BY started_at DESC, id DESC
            LIMIT ?`,
@@ -803,6 +842,7 @@ export class StatisticsService {
           title: stringValue(row.title),
           artist: stringValue(row.artist),
           album: stringValue(row.album),
+          artworkUrl: stringValue(row.artwork_url),
           startedAt: numberValue(row.started_at),
           listenedMs: numberValue(row.listened_ms),
           durationMs: numberValue(row.duration_ms),

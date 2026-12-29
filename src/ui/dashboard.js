@@ -51,6 +51,9 @@
     // Settings: desktop, updates, help
     prefAutoUpdate: byId('pref-auto-update'),
     prefOpenOnPlay: byId('pref-open-on-play'),
+    prefMiniPlayer: byId('pref-mini-player'),
+    prefNotifyTrack: byId('pref-notify-track'),
+    shortcutSelects: document.querySelectorAll('select[data-shortcut]'),
     startupToggle: byId('startup-toggle'),
     startupNote: byId('startup-note'),
     presenceToggle: byId('presence-toggle'),
@@ -96,6 +99,10 @@
     prefDelay: byId('pref-delay'),
     cardLayoutInputs: document.querySelectorAll('input[name="pref-card-layout"]'),
     statusDisplayInputs: document.querySelectorAll('input[name="pref-status-display"]'),
+    accentInputs: document.querySelectorAll('input[name="pref-accent"]'),
+    densityInputs: document.querySelectorAll('input[name="pref-density"]'),
+    prefArtAnim: byId('pref-art-anim'),
+    prefReducedMotion: byId('pref-reduced-motion'),
     statusExamples: {
       song: byId('status-example-song'),
       lyric: byId('status-example-lyric'),
@@ -165,6 +172,14 @@
   var firstStateHandled = false;
   var updateToastShown = '';
   var copiedTimer = 0;
+  var shortcutsBusy = false;
+  var SHORTCUT_KEYS = [
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+    'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+    'Space', 'Left', 'Right', 'Up', 'Down',
+    'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+  ];
   var TOUR_KEY = 'lilt.tour.v1';
   var tourActive = false;
   var tourIndex = 0;
@@ -457,6 +472,30 @@
     return 'lyric';
   }
 
+  function selectedRadioValue(inputs, fallback) {
+    for (var i = 0; i < inputs.length; i++) {
+      if (inputs[i].checked) return inputs[i].value;
+    }
+    return fallback;
+  }
+
+  function applyAppearance(appearance) {
+    var root = document.documentElement;
+    root.dataset.accent = appearance.accent || 'coral';
+    root.dataset.density = appearance.density || 'comfortable';
+    root.dataset.artAnim = appearance.animateArtwork ? 'true' : 'false';
+    root.dataset.reducedMotion = appearance.reducedMotion ? 'true' : 'false';
+  }
+
+  function appearanceFromControls() {
+    return {
+      accent: selectedRadioValue(el.accentInputs, 'coral'),
+      density: selectedRadioValue(el.densityInputs, 'comfortable'),
+      animateArtwork: Boolean(el.prefArtAnim.checked),
+      reducedMotion: Boolean(el.prefReducedMotion.checked),
+    };
+  }
+
   function renderPreferences() {
     if (preferencesDirty) return;
     var config = state.config;
@@ -473,6 +512,17 @@
     for (var i = 0; i < el.statusDisplayInputs.length; i++) {
       el.statusDisplayInputs[i].checked = el.statusDisplayInputs[i].value === wantedDisplay;
     }
+    var wantedAccent = config.accent || 'coral';
+    for (var a = 0; a < el.accentInputs.length; a++) {
+      el.accentInputs[a].checked = el.accentInputs[a].value === wantedAccent;
+    }
+    var wantedDensity = config.density || 'comfortable';
+    for (var d = 0; d < el.densityInputs.length; d++) {
+      el.densityInputs[d].checked = el.densityInputs[d].value === wantedDensity;
+    }
+    el.prefArtAnim.checked = config.animateArtwork !== false;
+    el.prefReducedMotion.checked = Boolean(config.reducedMotion);
+    applyAppearance(appearanceFromControls());
   }
 
   function compareVersions(a, b) {
@@ -586,6 +636,17 @@
       : 'Available in the Lilt desktop app.';
 
     if (document.activeElement !== el.prefOpenOnPlay) el.prefOpenOnPlay.checked = Boolean(config.openOnPlay);
+    if (document.activeElement !== el.prefMiniPlayer) el.prefMiniPlayer.checked = Boolean(config.miniPlayer);
+    if (document.activeElement !== el.prefNotifyTrack) el.prefNotifyTrack.checked = Boolean(config.notifyTrackChange);
+
+    var shortcuts = config.shortcuts || {};
+    for (var s = 0; s < el.shortcutSelects.length; s++) {
+      var select = el.shortcutSelects[s];
+      var action = select.dataset.shortcut;
+      var wanted = shortcuts[action] || '';
+      if (select.value !== wanted) select.value = wanted;
+      select.disabled = shortcutsBusy;
+    }
 
     var paused = Boolean(state.presence && state.presence.paused);
     el.presenceToggle.textContent = paused ? 'Resume' : 'Pause';
@@ -1174,6 +1235,29 @@
       var li = document.createElement('li');
       li.className = 'history-item';
 
+      var art = document.createElement('span');
+      art.className = 'history-art';
+      art.dataset.hasArt = entry.artworkUrl ? 'true' : 'false';
+      if (entry.artworkUrl) {
+        var artImg = document.createElement('img');
+        artImg.alt = '';
+        artImg.loading = 'lazy';
+        artImg.decoding = 'async';
+        artImg.referrerPolicy = 'no-referrer';
+        artImg.addEventListener('error', function (event) {
+          var node = event.currentTarget;
+          node.hidden = true;
+          if (node.parentNode) node.parentNode.dataset.hasArt = 'false';
+        });
+        artImg.src = entry.artworkUrl;
+        art.appendChild(artImg);
+      }
+      var artFallback = document.createElement('span');
+      artFallback.className = 'history-art-fallback';
+      artFallback.textContent = '♪';
+      artFallback.setAttribute('aria-hidden', 'true');
+      art.appendChild(artFallback);
+
       var copy = document.createElement('span');
       copy.className = 'history-copy';
       var title = document.createElement('span');
@@ -1194,11 +1278,13 @@
       when.textContent = formatWhen(entry.startedAt);
       var length = document.createElement('span');
       length.className = 'history-length';
-      length.textContent = formatDuration(entry.listenedMs) + (entry.completed ? ' · finished' : '');
+      length.textContent =
+        'Listened ' + formatDuration(entry.listenedMs) + (entry.completed ? ' · finished' : '');
       length.title = entry.completed ? 'Played almost to the end' : 'Played partially';
       meta.appendChild(when);
       meta.appendChild(length);
 
+      li.appendChild(art);
       li.appendChild(copy);
       li.appendChild(meta);
       container.appendChild(li);
@@ -1503,7 +1589,7 @@
       target: '.tabs-bar',
       kicker: '2 of 4',
       title: 'Everything has a place',
-      text: 'Customize changes how your status looks, Statistics keeps local listening counts, Logs shows diagnostics and Settings controls the app and updates.',
+      text: 'Customize changes how your status looks and adds accent colours, density and motion options. Statistics keeps listening counts and recently played, Logs shows diagnostics and Settings controls the app and updates.',
     },
     {
       tab: 'settings',
@@ -1524,7 +1610,7 @@
       target: null,
       kicker: 'All set',
       title: 'Runs quietly in the tray',
-      text: 'Closing or minimizing Lilt hides it in the tray while your lyric keeps updating. Reopen it from the tray icon, and replay this tour any time in Settings.',
+      text: 'Closing or minimizing Lilt hides it in the tray while your lyric keeps updating. Reopen it from the tray icon, turn on the compact mini-player in Settings, and replay this tour any time.',
     },
   ];
 
@@ -1915,6 +2001,93 @@
       });
   }
 
+  function saveBooleanSetting(node, key, message) {
+    var wanted = node.checked;
+    var patch = {};
+    patch[key] = wanted;
+    post('/api/config', patch)
+      .then(function (result) {
+        receive(result);
+        if (message) showToast(wanted ? message.on : message.off, 'ok');
+      })
+      .catch(function (error) {
+        node.checked = Boolean(state && state.config && state.config[key]);
+        showToast(error.message, 'error');
+      });
+  }
+
+  function handleMiniPlayerChange() {
+    saveBooleanSetting(el.prefMiniPlayer, 'miniPlayer', {
+      on: 'Compact mini-player opened.',
+      off: 'Compact mini-player closed.',
+    });
+  }
+
+  function handleNotifyTrackChange() {
+    saveBooleanSetting(el.prefNotifyTrack, 'notifyTrackChange', {
+      on: 'Track-change notifications on.',
+      off: 'Track-change notifications off.',
+    });
+  }
+
+  function shortcutKeyLabel(key) {
+    if (key === 'Left') return '← Left';
+    if (key === 'Right') return '→ Right';
+    if (key === 'Up') return '↑ Up';
+    if (key === 'Down') return '↓ Down';
+    return key;
+  }
+
+  function initShortcutSelects() {
+    for (var i = 0; i < el.shortcutSelects.length; i++) {
+      var select = el.shortcutSelects[i];
+      select.textContent = '';
+      var off = document.createElement('option');
+      off.value = '';
+      off.textContent = 'Off';
+      select.appendChild(off);
+      for (var k = 0; k < SHORTCUT_KEYS.length; k++) {
+        var option = document.createElement('option');
+        option.value = 'Ctrl+Alt+' + SHORTCUT_KEYS[k];
+        option.textContent = 'Ctrl + Alt + ' + shortcutKeyLabel(SHORTCUT_KEYS[k]);
+        select.appendChild(option);
+      }
+    }
+  }
+
+  function collectShortcuts() {
+    var shortcuts = {};
+    for (var i = 0; i < el.shortcutSelects.length; i++) {
+      var select = el.shortcutSelects[i];
+      shortcuts[select.dataset.shortcut] = select.value;
+    }
+    return shortcuts;
+  }
+
+  function handleShortcutChange() {
+    if (shortcutsBusy) {
+      renderSettings();
+      return;
+    }
+    // Read every picker before re-rendering (re-rendering resets them to the
+    // saved config while the request is in flight).
+    var wantedShortcuts = collectShortcuts();
+    shortcutsBusy = true;
+    renderSettings();
+    post('/api/config', { shortcuts: wantedShortcuts })
+      .then(function (result) {
+        shortcutsBusy = false;
+        receive(result);
+        showToast('Global shortcuts saved.', 'ok');
+      })
+      .catch(function (error) {
+        shortcutsBusy = false;
+        showToast(error.message, 'error');
+        renderSettings();
+        poll();
+      });
+  }
+
   function handleUpdateCheck() {
     if (updateBusy) return;
     updateBusy = 'check';
@@ -2093,6 +2266,7 @@
       return;
     }
 
+    var appearance = appearanceFromControls();
     var body = {
       showWhenPaused: el.prefPaused.checked,
       listenButton: el.prefButton.checked,
@@ -2101,6 +2275,10 @@
       lyricDelayMs: delay,
       statusDisplay: selectedStatusDisplay(),
       cardLayout: selectedCardLayout(),
+      accent: appearance.accent,
+      density: appearance.density,
+      animateArtwork: appearance.animateArtwork,
+      reducedMotion: appearance.reducedMotion,
     };
 
     setButtonBusy(button, true, 'Saving…');
@@ -2410,6 +2588,11 @@
   el.presenceToggle.addEventListener('click', handlePresenceToggle);
   el.prefAutoUpdate.addEventListener('change', handleAutoUpdateChange);
   el.prefOpenOnPlay.addEventListener('change', handleOpenOnPlayChange);
+  el.prefMiniPlayer.addEventListener('change', handleMiniPlayerChange);
+  el.prefNotifyTrack.addEventListener('change', handleNotifyTrackChange);
+  for (var sc = 0; sc < el.shortcutSelects.length; sc++) {
+    el.shortcutSelects[sc].addEventListener('change', handleShortcutChange);
+  }
   el.quitLilt.addEventListener('click', handleQuitClick);
   el.updateCheck.addEventListener('click', handleUpdateCheck);
   el.updateDownload.addEventListener('click', handleUpdateDownload);
@@ -2443,6 +2626,15 @@
     ) {
       renderDiscordPreview();
     }
+    if (
+      event.target &&
+      (event.target.name === 'pref-accent' ||
+        event.target.name === 'pref-density' ||
+        event.target.id === 'pref-art-anim' ||
+        event.target.id === 'pref-reduced-motion')
+    ) {
+      applyAppearance(appearanceFromControls());
+    }
   });
 
   document.addEventListener('visibilitychange', function () {
@@ -2453,6 +2645,7 @@
   });
 
   // First load, then poll gently. Polling pauses while the tab is hidden.
+  initShortcutSelects();
   poll();
   window.setInterval(poll, POLL_MS);
   drawProgress();

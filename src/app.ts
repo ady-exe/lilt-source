@@ -3,10 +3,12 @@ import { ArtworkService } from './artwork.ts';
 import {
   CARD_LAYOUT_VALUES,
   DEFAULT_CONFIG,
+  SHORTCUT_ACTIONS,
   STATUS_DISPLAY_VALUES,
   validateConfigPatch,
   type AppConfig,
   type CardLayout,
+  type ShortcutConfig,
   type StatusDisplay,
 } from './config.ts';
 import { buildDiagnostics, type DiagnosticsReport } from './diagnostics.ts';
@@ -161,8 +163,15 @@ export interface HostState {
   isPlaying: boolean;
   title: string | null;
   artist: string | null;
+  artworkUrl: string | null;
+  positionMs: number;
+  durationMs: number;
+  controls: PlaybackControls;
   presencePaused: boolean;
   openOnPlay: boolean;
+  miniPlayer: boolean;
+  notifyTrackChange: boolean;
+  shortcuts: ShortcutConfig;
   quitRequested: boolean;
   update: HostUpdateState;
 }
@@ -361,6 +370,17 @@ export class LiltApp {
     const patch = validateConfigPatch(input);
     const previous = this.config;
     const next: AppConfig = { ...previous, ...patch };
+    if (patch.shortcuts) {
+      const merged: ShortcutConfig = { ...previous.shortcuts, ...patch.shortcuts };
+      const used = new Set<string>();
+      for (const action of SHORTCUT_ACTIONS) {
+        const value = merged[action];
+        if (!value) continue;
+        if (used.has(value)) throw new UserError('Each shortcut can only be used for one action.');
+        used.add(value);
+      }
+      next.shortcuts = merged;
+    }
 
     try {
       this.store.saveConfig(next);
@@ -574,14 +594,22 @@ export class LiltApp {
 
   private getHostState(): HostState {
     const snapshot = this.playback;
+    const shown = snapshot ? this.displayTrack(snapshot.track) : null;
     return {
       version: APP_VERSION,
       playing: Boolean(snapshot),
       isPlaying: Boolean(snapshot?.isPlaying),
       title: snapshot?.track.title ?? null,
       artist: snapshot?.track.artist ?? null,
+      artworkUrl: shown?.artworkUrl || null,
+      positionMs: snapshot ? positionAt(snapshot, this.nowMono()) : 0,
+      durationMs: snapshot?.track.durationMs ?? 0,
+      controls: snapshot?.controls ? { ...snapshot.controls } : { ...NO_CONTROLS },
       presencePaused: this.presencePaused,
       openOnPlay: this.config.openOnPlay,
+      miniPlayer: this.config.miniPlayer,
+      notifyTrackChange: this.config.notifyTrackChange,
+      shortcuts: { ...this.config.shortcuts },
       quitRequested: this.hostQuitRequested,
       update: this.updates.getHostState(),
     };
@@ -720,6 +748,7 @@ export class LiltApp {
         return;
       }
       this.currentArtwork = { key, url };
+      this.stats?.setArtwork(track.id, url);
       this.tick();
       if (track.kind === 'track') {
         this.log.info(`Cover art found for ${track.artist} — ${track.title}.`);

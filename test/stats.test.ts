@@ -457,3 +457,80 @@ test('StatisticsService uses the documented defaults and a fresh database starts
   assert.equal(snapshot.firstPlayedAt, null);
   assert.equal(snapshot.lastPlayedAt, null);
 });
+
+test('StatisticsService stores cover art for recently played rows, migrates old databases and backfills earlier plays', (t: TestContext) => {
+  const clock = makeClock(new Date(2026, 11, 28, 18, 0, 0, 0));
+  const env = makeEnv(t, 'stats-artwork', clock.now);
+  const dbPath = join(env.dir, 'statistics.db');
+
+  // A 2.3.x database created before artwork_url existed, with one saved play.
+  const old = new DatabaseSync(dbPath);
+  old.exec(`
+    CREATE TABLE plays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      track_key TEXT NOT NULL,
+      artist_key TEXT NOT NULL,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      album TEXT NOT NULL DEFAULT '',
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      listened_ms INTEGER NOT NULL DEFAULT 0,
+      completed INTEGER NOT NULL DEFAULT 0
+    );
+    PRAGMA user_version = 1;
+  `);
+  old
+    .prepare(
+      `INSERT INTO plays (track_key, artist_key, title, artist, album, duration_ms, started_at, ended_at, listened_ms, completed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run('smtc:Old Artist|Old Song', 'old artist', 'Old Song', 'Old Artist', 'Old Album', 180_000, clock.now() - 60_000, clock.now() - 30_000, 30_000, 0);
+  old.close();
+
+  const stats = env.service(dbPath, { maxObservationGapMs: 60_000 });
+  assert.equal(stats.available, true);
+  assert.equal(stats.schemaVersion, 1, 'adding the artwork column stays within schema 1');
+  const migrated = stats.snapshot();
+  assert.equal(migrated.history[0]?.title, 'Old Song');
+  assert.equal(migrated.history[0]?.artworkUrl, '', 'old plays simply have no cover art yet');
+
+  // A new play with no art at first; the lookup fills it in a moment later and
+  // also backfills the older play of the same track.
+  const track = makeTrack({ title: 'New Song', artist: 'New Artist', artworkUrl: '' });
+  stats.setEnabled(true, clock.now());
+  clock.advance(1_000);
+  stats.observe(playing(track), clock.now());
+  clock.advance(10_000);
+  stats.observe(playing(track, 10_000), clock.now());
+  const art = 'https://img.test/cover/600x600bb.jpg';
+  stats.setArtwork(track.id, art);
+  let snapshot = stats.snapshot();
+  assert.equal(snapshot.history[0]?.title, 'New Song');
+  assert.equal(snapshot.history[0]?.artworkUrl, art, 'the in-progress play already shows its artwork');
+  assert.equal(snapshot.history[1]?.title, 'Old Song');
+  assert.equal(snapshot.history[1]?.artworkUrl, '', 'a different track is left alone');
+
+  // Finish that play, then play the same song again without art in the
+  // snapshot: the stored cover art is kept and reused by setArtwork.
+  clock.advance(10_000);
+  stats.observe(STOPPED, clock.now());
+  clock.advance(5_000);
+  const again = makeTrack({ title: 'New Song', artist: 'New Artist', artworkUrl: '' });
+  stats.observe(playing(again), clock.now());
+  clock.advance(10_000);
+  stats.observe(playing(again, 10_000), clock.now());
+  stats.setArtwork(again.id, 'https://img.test/other/600x600bb.jpg');
+  snapshot = stats.snapshot();
+  assert.equal(snapshot.history.filter((entry) => entry.title === 'New Song').length, 2);
+  for (const entry of snapshot.history.filter((item) => item.title === 'New Song')) {
+    assert.equal(entry.artworkUrl, 'https://img.test/other/600x600bb.jpg', 'earlier plays of the track get the same cover art');
+  }
+
+  // The artwork column survives a restart and is restored from a backup copy.
+  stats.stop(clock.now());
+  const reopened = env.service(dbPath);
+  assert.equal(reopened.snapshot().history.find((entry) => entry.title === 'New Song')?.artworkUrl, 'https://img.test/other/600x600bb.jpg');
+  assert.equal(reopened.snapshot().history.find((entry) => entry.title === 'Old Song')?.artworkUrl, '');
+});

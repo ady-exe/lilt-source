@@ -214,6 +214,37 @@
             <p class="preview-note" id="preview-note">Lyric first: the lyric stays on top, with the song below. Member lists show the lyric.</p>
           </div>
 
+          <fieldset class="style-picker appearance-picker">
+            <legend>Appearance</legend>
+            <div class="appearance-row">
+              <span class="appearance-label">Accent colour</span>
+              <div class="accent-options" role="radiogroup" aria-label="Accent colour">
+                <label class="accent-option" title="Coral"><input type="radio" name="pref-accent" value="coral"><span class="accent-dot accent-coral"></span><span class="sr-only">Coral</span></label>
+                <label class="accent-option" title="Violet"><input type="radio" name="pref-accent" value="violet"><span class="accent-dot accent-violet"></span><span class="sr-only">Violet</span></label>
+                <label class="accent-option" title="Mint"><input type="radio" name="pref-accent" value="mint"><span class="accent-dot accent-mint"></span><span class="sr-only">Mint</span></label>
+                <label class="accent-option" title="Amber"><input type="radio" name="pref-accent" value="amber"><span class="accent-dot accent-amber"></span><span class="sr-only">Amber</span></label>
+                <label class="accent-option" title="Sky"><input type="radio" name="pref-accent" value="sky"><span class="accent-dot accent-sky"></span><span class="sr-only">Sky</span></label>
+              </div>
+            </div>
+            <div class="appearance-row">
+              <span class="appearance-label">Density</span>
+              <div class="density-options" role="radiogroup" aria-label="Density">
+                <label class="density-option"><input type="radio" name="pref-density" value="comfortable"><span>Comfortable</span></label>
+                <label class="density-option"><input type="radio" name="pref-density" value="compact"><span>Compact</span></label>
+              </div>
+            </div>
+            <label class="toggle toggle-tight">
+              <input type="checkbox" id="pref-art-anim">
+              <span class="switch" aria-hidden="true"></span>
+              <span class="toggle-copy"><b>Animate artwork</b><small>Gentle movement on the cover art while playing.</small></span>
+            </label>
+            <label class="toggle toggle-tight">
+              <input type="checkbox" id="pref-reduced-motion">
+              <span class="switch" aria-hidden="true"></span>
+              <span class="toggle-copy"><b>Reduce motion</b><small>Turn off animations and transitions.</small></span>
+            </label>
+          </fieldset>
+
           <label class="toggle">
             <input type="checkbox" id="pref-paused">
             <span class="switch" aria-hidden="true"></span>
@@ -305,7 +336,7 @@
         </div>
 
         <div class="history" id="stats-history-wrap" hidden>
-          <h3>Recent history</h3>
+          <h3>Recently played</h3>
           <ul class="history-list" id="stats-history"></ul>
         </div>
       </article>
@@ -424,7 +455,7 @@
 
               <div class="update-card" id="update-card" data-status="idle">
                 <div class="update-copy">
-                  <strong id="update-title">Lilt 2.3.0</strong>
+                  <strong id="update-title">Lilt 2.4.0</strong>
                   <span id="update-detail">Ready to check for updates.</span>
                 </div>
                 <div class="update-progress" id="update-progress" hidden aria-hidden="true"><span id="update-progress-fill"></span></div>
@@ -477,6 +508,26 @@
                   </div>
                   <button type="button" class="btn btn-small setting-toggle" id="presence-toggle">Pause</button>
                 </div>
+                <div class="setting-row">
+                  <label class="setting-copy" for="pref-mini-player">
+                    <b>Compact mini-player</b>
+                    <small>Always-on-top player with art, progress and controls.</small>
+                  </label>
+                  <label class="switch-only">
+                    <input type="checkbox" id="pref-mini-player">
+                    <span class="switch" aria-hidden="true"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-copy" for="pref-notify-track">
+                    <b>Track-change notifications</b>
+                    <small>Show artwork, title and artist when a new song starts.</small>
+                  </label>
+                  <label class="switch-only">
+                    <input type="checkbox" id="pref-notify-track">
+                    <span class="switch" aria-hidden="true"></span>
+                  </label>
+                </div>
               </div>
 
               <div class="panel-divider"></div>
@@ -486,6 +537,20 @@
                 <button type="button" class="btn btn-small" id="reconnect-spotify">Reconnect Spotify</button>
                 <a class="btn btn-small" id="open-browser-link" href="/" target="_blank" rel="noreferrer">Open in browser</a>
                 <button type="button" class="btn btn-small btn-danger" id="quit-lilt">Quit Lilt</button>
+              </div>
+
+              <div class="panel-divider"></div>
+
+              <div class="shortcut-head">
+                <b>Global shortcuts</b>
+                <span>Optional · Ctrl + Alt + key · active only while Lilt runs</span>
+              </div>
+              <div class="shortcut-list">
+                <label class="shortcut-row"><span>Play / pause</span><select id="shortcut-play-pause" data-shortcut="playPause"></select></label>
+                <label class="shortcut-row"><span>Next track</span><select id="shortcut-next" data-shortcut="next"></select></label>
+                <label class="shortcut-row"><span>Previous track</span><select id="shortcut-previous" data-shortcut="previous"></select></label>
+                <label class="shortcut-row"><span>Show / hide Lilt</span><select id="shortcut-toggle-window" data-shortcut="toggleWindow"></select></label>
+                <label class="shortcut-row"><span>Toggle Discord presence</span><select id="shortcut-toggle-presence" data-shortcut="togglePresence"></select></label>
               </div>
             </section>
 
@@ -503,7 +568,7 @@
               <dl class="path-list compact">
                 <div>
                   <dt>Version</dt>
-                  <dd id="about-version">2.3.0</dd>
+                  <dd id="about-version">2.4.0</dd>
                 </div>
                 <div>
                   <dt>Data</dt>
@@ -521,7 +586,7 @@
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">2.3.0</span></span>
+      <span>Lilt <span id="version">2.4.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

@@ -214,6 +214,62 @@ test('Settings, playback controls, host state and the in-app updater work throug
   assert.equal(host.version, 'dev');
   assert.equal(host.openOnPlay, false);
 
+  // 2.4.0: the host snapshot also carries position, controls, artwork and the
+  // mini-player / notification / shortcut settings the native widgets need.
+  assert.ok(host.durationMs > 0);
+  assert.ok(host.positionMs >= 0);
+  assert.equal(host.controls.playPause, true);
+  assert.equal(host.miniPlayer, false);
+  assert.equal(host.notifyTrackChange, false);
+  assert.deepEqual(host.shortcuts, { playPause: '', next: '', previous: '', toggleWindow: '', togglePresence: '' });
+
+  response = await post(base, '/api/config', {
+    miniPlayer: true,
+    notifyTrackChange: true,
+    accent: 'sky',
+    density: 'compact',
+    animateArtwork: false,
+    reducedMotion: true,
+  });
+  assert.equal(response.status, 200);
+  let configuredHost = await getHost();
+  assert.equal(configuredHost.miniPlayer, true);
+  assert.equal(configuredHost.notifyTrackChange, true);
+  const configured = (await getState()).config;
+  assert.equal(configured.accent, 'sky');
+  assert.equal(configured.density, 'compact');
+  assert.equal(configured.animateArtwork, false);
+  assert.equal(configured.reducedMotion, true);
+
+  // A partial shortcuts patch merges with the saved shortcuts...
+  response = await post(base, '/api/config', { shortcuts: { playPause: 'Ctrl+Alt+Space' } });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await getState()).config.shortcuts, {
+    playPause: 'Ctrl+Alt+Space',
+    next: '',
+    previous: '',
+    toggleWindow: '',
+    togglePresence: '',
+  });
+  assert.equal((await getHost()).shortcuts.playPause, 'Ctrl+Alt+Space');
+  // ...but a combo already used by another action is rejected and nothing changes.
+  response = await post(base, '/api/config', { shortcuts: { next: 'Ctrl+Alt+Space' } });
+  assert.equal(response.status, 400);
+  assert.match(((await response.json()) as { error: string }).error, /only be used for one action/);
+  assert.equal((await getState()).config.shortcuts.next, '');
+  response = await post(base, '/api/config', { shortcuts: { next: 'Ctrl+Alt+K', previous: 'Ctrl+Alt+K' } });
+  assert.equal(response.status, 400);
+  assert.equal((await getState()).config.shortcuts.next, '');
+  assert.equal((await getState()).config.shortcuts.previous, '');
+
+  // Turning the optional features back off leaves the default host snapshot clean.
+  response = await post(base, '/api/config', { miniPlayer: false, notifyTrackChange: false, shortcuts: { playPause: '' } });
+  assert.equal(response.status, 200);
+  configuredHost = await getHost();
+  assert.equal(configuredHost.miniPlayer, false);
+  assert.equal(configuredHost.notifyTrackChange, false);
+  assert.equal(configuredHost.shortcuts.playPause, '');
+
   // In-app updater: check, download, install plan, cancel, install again.
   response = await post(base, '/api/update/check');
   assert.equal(response.status, 200);

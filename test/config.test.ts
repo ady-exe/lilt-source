@@ -29,6 +29,19 @@ test('DEFAULT_CONFIG has sensible defaults', () => {
     statistics: true,
     autoUpdateCheck: true,
     openOnPlay: false,
+    accent: 'coral',
+    density: 'comfortable',
+    animateArtwork: true,
+    reducedMotion: false,
+    miniPlayer: false,
+    notifyTrackChange: false,
+    shortcuts: {
+      playPause: '',
+      next: '',
+      previous: '',
+      toggleWindow: '',
+      togglePresence: '',
+    },
   });
 });
 
@@ -60,6 +73,19 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     statistics: true,
     autoUpdateCheck: true,
     openOnPlay: false,
+    accent: 'coral',
+    density: 'comfortable',
+    animateArtwork: true,
+    reducedMotion: false,
+    miniPlayer: false,
+    notifyTrackChange: false,
+    shortcuts: {
+      playPause: '',
+      next: '',
+      previous: '',
+      toggleWindow: '',
+      togglePresence: '',
+    },
   });
 
   // Statistics are on by default for existing configs, and can be turned off.
@@ -136,6 +162,19 @@ test('validateConfigPatch accepts a full, valid update', () => {
     statistics: false,
     autoUpdateCheck: false,
     openOnPlay: true,
+    accent: 'violet',
+    density: 'compact',
+    animateArtwork: false,
+    reducedMotion: true,
+    miniPlayer: true,
+    notifyTrackChange: true,
+    shortcuts: {
+      playPause: 'Ctrl+Alt+Space',
+      next: 'Ctrl+Alt+Right',
+      previous: 'Ctrl+Alt+Left',
+      toggleWindow: 'Ctrl+Alt+L',
+      togglePresence: 'Ctrl+Alt+P',
+    },
   });
   assert.deepEqual(patch, {
     discordClientId: DISCORD_ID,
@@ -149,9 +188,121 @@ test('validateConfigPatch accepts a full, valid update', () => {
     statistics: false,
     autoUpdateCheck: false,
     openOnPlay: true,
+    accent: 'violet',
+    density: 'compact',
+    animateArtwork: false,
+    reducedMotion: true,
+    miniPlayer: true,
+    notifyTrackChange: true,
+    shortcuts: {
+      playPause: 'Ctrl+Alt+Space',
+      next: 'Ctrl+Alt+Right',
+      previous: 'Ctrl+Alt+Left',
+      toggleWindow: 'Ctrl+Alt+L',
+      togglePresence: 'Ctrl+Alt+P',
+    },
   });
   assert.equal(patch.autoUpdateCheck, false);
   assert.equal(patch.openOnPlay, true);
+});
+
+test('normalizeConfig accepts valid appearance, mini-player, notification and shortcut settings', () => {
+  const cleaned = normalizeConfig({
+    accent: 'mint',
+    density: 'compact',
+    animateArtwork: false,
+    reducedMotion: true,
+    miniPlayer: true,
+    notifyTrackChange: true,
+    shortcuts: {
+      playPause: 'Ctrl+Alt+Space',
+      next: 'Ctrl+Alt+Right',
+      previous: 'Ctrl+Alt+Shift+P', // not a supported combo
+      toggleWindow: 'Ctrl+Alt+L',
+      togglePresence: 'Ctrl+Alt+A', // duplicate of playPause? no: playPause is Space, so this stays
+    },
+  });
+  assert.equal(cleaned.accent, 'mint');
+  assert.equal(cleaned.density, 'compact');
+  assert.equal(cleaned.animateArtwork, false);
+  assert.equal(cleaned.reducedMotion, true);
+  assert.equal(cleaned.miniPlayer, true);
+  assert.equal(cleaned.notifyTrackChange, true);
+  assert.deepEqual(cleaned.shortcuts, {
+    playPause: 'Ctrl+Alt+Space',
+    next: 'Ctrl+Alt+Right',
+    previous: '',
+    toggleWindow: 'Ctrl+Alt+L',
+    togglePresence: 'Ctrl+Alt+A',
+  });
+
+  // Unknown values fall back to the safe defaults; duplicate shortcuts keep the
+  // first action in the fixed order and drop the later one.
+  const broken = normalizeConfig({
+    accent: 'neon',
+    density: 'cozy',
+    animateArtwork: 'yes',
+    reducedMotion: 1,
+    miniPlayer: 'true',
+    notifyTrackChange: 0,
+    shortcuts: {
+      playPause: 'Ctrl+Alt+K',
+      next: 'Ctrl+Alt+K',
+      previous: 'Alt+K',
+      toggleWindow: 'Ctrl+Alt+F12',
+      togglePresence: 42,
+    },
+  });
+  assert.equal(broken.accent, 'coral');
+  assert.equal(broken.density, 'comfortable');
+  assert.equal(broken.animateArtwork, true);
+  assert.equal(broken.reducedMotion, false);
+  assert.equal(broken.miniPlayer, false);
+  assert.equal(broken.notifyTrackChange, false);
+  assert.deepEqual(broken.shortcuts, {
+    playPause: 'Ctrl+Alt+K',
+    next: '',
+    previous: '',
+    toggleWindow: 'Ctrl+Alt+F12',
+    togglePresence: '',
+  });
+});
+
+test('validateConfigPatch checks appearance and global shortcut settings', () => {
+  for (const accent of ['coral', 'violet', 'mint', 'amber', 'sky'] as const) {
+    assert.deepEqual(validateConfigPatch({ accent }), { accent });
+  }
+  for (const density of ['comfortable', 'compact'] as const) {
+    assert.deepEqual(validateConfigPatch({ density }), { density });
+  }
+  for (const key of ['animateArtwork', 'reducedMotion', 'miniPlayer', 'notifyTrackChange'] as const) {
+    assert.deepEqual(validateConfigPatch({ [key]: true }), { [key]: true });
+    assert.throws(() => validateConfigPatch({ [key]: 'yes' }), new RegExp(`${key} must be true or false`));
+  }
+  for (const bad of ['red', 'Coral', '', 1, null, undefined]) {
+    assert.throws(() => validateConfigPatch({ accent: bad }), /Accent must be coral, violet, mint, amber or sky/);
+  }
+  for (const bad of ['cozy', 'Compact', '', 1, null, undefined]) {
+    assert.throws(() => validateConfigPatch({ density: bad }), /Density must be comfortable or compact/);
+  }
+
+  assert.deepEqual(validateConfigPatch({ shortcuts: { playPause: 'Ctrl+Alt+K' } }), {
+    shortcuts: { playPause: 'Ctrl+Alt+K' },
+  });
+  assert.deepEqual(validateConfigPatch({ shortcuts: { toggleWindow: '' } }), {
+    shortcuts: { toggleWindow: '' },
+  });
+  assert.deepEqual(validateConfigPatch({ shortcuts: { togglePresence: 'Ctrl+Alt+F12' } }), {
+    shortcuts: { togglePresence: 'Ctrl+Alt+F12' },
+  });
+  assert.throws(() => validateConfigPatch({ shortcuts: 'Ctrl+Alt+K' }), /Shortcuts must be a JSON object/);
+  for (const bad of ['K', 'Alt+K', 'Ctrl+K', 'Ctrl+Alt+Shift+K', 'Ctrl+Alt+Enter', 'Ctrl+Alt+k', 'Ctrl+Alt+F13', 5, null]) {
+    assert.throws(() => validateConfigPatch({ shortcuts: { next: bad } }), /Ctrl\+Alt\+K/);
+  }
+  assert.throws(
+    () => validateConfigPatch({ shortcuts: { playPause: 'Ctrl+Alt+K', next: 'Ctrl+Alt+K' } }),
+    /only be used for one action/,
+  );
 });
 
 test('validateConfigPatch allows clearing the ID and resetting the instrumental text', () => {

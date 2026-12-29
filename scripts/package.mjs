@@ -150,7 +150,7 @@ async function main() {
   if (!existsSync(CSC)) throw new Error(`The C# compiler was not found at ${CSC}.`);
   const hostSourceDir = resolve(root, 'build/host');
   mkdirSync(hostSourceDir, { recursive: true });
-  const sourceNames = ['Program.cs', 'HostSupport.cs', 'BrowserWindow.cs', 'LiltApplication.cs'];
+  const sourceNames = ['Program.cs', 'HostSupport.cs', 'HostWidgets.cs', 'BrowserWindow.cs', 'LiltApplication.cs'];
   const hostSources = [];
   for (const name of sourceNames) {
     const source = readFileSync(resolve(root, 'src/desktop', name), 'utf8').replace(/__APP_VERSION__/g, version);

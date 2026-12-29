@@ -244,3 +244,79 @@ test('first-run tour is skippable, remembered and replayable from Settings', () 
   assert.equal(css.includes('.orb'), false);
   assert.equal(html.includes('orb-one'), false);
 });
+
+test('Customize offers accent, density, artwork animation and reduced motion', () => {
+  for (const value of ['coral', 'violet', 'mint', 'amber', 'sky']) {
+    assert.match(html, new RegExp(`name="pref-accent" value="${value}"`), `accent choice ${value}`);
+  }
+  assert.match(html, /name="pref-density" value="comfortable"/);
+  assert.match(html, /name="pref-density" value="compact"/);
+  assert.match(html, /id="pref-art-anim"/);
+  assert.match(html, /id="pref-reduced-motion"/);
+  assert.match(html, /<fieldset class="style-picker appearance-picker">/);
+  // Sensible defaults stay: coral accent, comfortable density, gentle art motion on.
+  assert.match(js, /function applyAppearance\(appearance\)/);
+  assert.match(js, /root\.dataset\.accent = appearance\.accent \|\| 'coral'/);
+  assert.match(js, /root\.dataset\.density = appearance\.density \|\| 'comfortable'/);
+  assert.match(js, /root\.dataset\.artAnim = appearance\.animateArtwork \? 'true' : 'false'/);
+  assert.match(js, /root\.dataset\.reducedMotion = appearance\.reducedMotion \? 'true' : 'false'/);
+  assert.match(js, /accent: appearance\.accent,\s*density: appearance\.density,\s*animateArtwork: appearance\.animateArtwork,\s*reducedMotion: appearance\.reducedMotion/);
+  assert.match(js, /event\.target\.name === 'pref-accent'/);
+  assert.match(js, /applyAppearance\(appearanceFromControls\(\)\)/);
+  // CSS themes and motion switches.
+  for (const theme of ['coral', 'violet', 'mint', 'amber', 'sky']) {
+    if (theme === 'coral') assert.match(css, /--accent:\s*#ff7a8a/);
+    else assert.match(css, new RegExp(`html\\[data-accent="${theme}"\\]`), `css theme ${theme}`);
+  }
+  assert.match(css, /html\[data-density="compact"\] \.page/);
+  assert.match(css, /html\[data-art-anim="true"\] \.now\[data-mode="playing"\] \.art img/);
+  assert.match(css, /@keyframes art-float/);
+  assert.match(css, /html\[data-reduced-motion="true"\] \*/);
+  assert.match(css, /animation: none !important;\s*transition: none !important;/);
+  assert.match(css, /\.accent-dot\s*\{/);
+  assert.match(css, /\.density-options\s*\{/);
+  assert.match(css, /\.shortcut-row select\s*\{/);
+  // Accent variables replace the old hard-coded primary gradients.
+  assert.match(css, /var\(--accent-soft\) 0%, var\(--accent\) 54%, var\(--accent-2\) 125%/);
+  assert.match(css, /rgba\(var\(--accent-rgb\), 0\.72\)/);
+});
+
+test('Recently played rows show artwork, track, artist and listening time', () => {
+  assert.match(html, /<h3>Recently played<\/h3>/);
+  assert.match(js, /function renderHistory\(entries\)/);
+  assert.match(js, /art\.className = 'history-art'/);
+  assert.match(js, /art\.dataset\.hasArt = entry\.artworkUrl \? 'true' : 'false'/);
+  assert.match(js, /artImg\.src = entry\.artworkUrl/);
+  assert.match(js, /artImg\.loading = 'lazy'/);
+  assert.match(js, /addEventListener\('error'/);
+  assert.match(js, /'Listened ' \+ formatDuration\(entry\.listenedMs\)/);
+  assert.match(js, /li\.appendChild\(art\)/);
+  assert.match(css, /\.history-item\s*\{[^}]*grid-template-columns:\s*42px minmax\(0, 1fr\) auto/);
+  assert.match(css, /\.history-art\s*\{/);
+  assert.match(css, /\.history-art\[data-has-art="false"\] img\s*\{[^}]*display:\s*none/);
+});
+
+test('Settings and tray-adjacent toggles wire the mini-player, notifications and global shortcuts', () => {
+  assert.match(html, /id="pref-mini-player"/);
+  assert.match(html, /id="pref-notify-track"/);
+  assert.match(html, /id="shortcut-play-pause" data-shortcut="playPause"/);
+  assert.match(html, /id="shortcut-next" data-shortcut="next"/);
+  assert.match(html, /id="shortcut-previous" data-shortcut="previous"/);
+  assert.match(html, /id="shortcut-toggle-window" data-shortcut="toggleWindow"/);
+  assert.match(html, /id="shortcut-toggle-presence" data-shortcut="togglePresence"/);
+  assert.match(js, /function handleMiniPlayerChange\(\)/);
+  assert.match(js, /function handleNotifyTrackChange\(\)/);
+  assert.match(js, /saveBooleanSetting\(el\.prefMiniPlayer, 'miniPlayer'/);
+  assert.match(js, /saveBooleanSetting\(el\.prefNotifyTrack, 'notifyTrackChange'/);
+  assert.match(js, /function initShortcutSelects\(\)/);
+  assert.match(js, /function collectShortcuts\(\)/);
+  assert.match(js, /function handleShortcutChange\(\)/);
+  assert.match(js, /option\.value = 'Ctrl\+Alt\+' \+ SHORTCUT_KEYS\[k\]/);
+  assert.match(js, /option\.textContent = 'Ctrl \+ Alt \+ ' \+ shortcutKeyLabel/);
+  assert.match(js, /patch\[key\] = wanted;\s*post\('\/api\/config', patch\)/);
+  assert.match(js, /initShortcutSelects\(\);\s*poll\(\);/);
+  // The picker values are read before re-rendering the (temporarily reset) selects.
+  assert.match(js, /var wantedShortcuts = collectShortcuts\(\);\s*shortcutsBusy = true;\s*renderSettings\(\);\s*post\('\/api\/config', \{ shortcuts: wantedShortcuts \}\)/);
+  // The selected radio fallback keeps a value even before the first state arrives.
+  assert.match(js, /function selectedRadioValue\(inputs, fallback\)/);
+});

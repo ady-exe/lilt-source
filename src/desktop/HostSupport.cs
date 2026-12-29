@@ -399,6 +399,10 @@ namespace LiltDesktop
             info.EnvironmentVariables["LILT_EXE_PATH"] = Application.ExecutablePath;
             info.EnvironmentVariables["LILT_UPDATE_DIR"] = updateDir;
             if (!string.IsNullOrEmpty(helperPath)) info.EnvironmentVariables["LILT_MEDIA_HELPER"] = helperPath;
+            // Lilt's live heap is a few megabytes; capping V8's old space at 80 MB
+            // keeps the background service from expanding its heap during a long
+            // tray soak (about 3 MB lower private working set; same low CPU).
+            info.EnvironmentVariables["NODE_OPTIONS"] = "--max-old-space-size=80";
             // Isolated test/development instances keep their safety copies beside their test data.
             string dataDir = Environment.GetEnvironmentVariable("LILT_DATA_DIR");
             if (!string.IsNullOrEmpty(dataDir) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LILT_BACKUP_DIR")))
@@ -551,6 +555,16 @@ namespace LiltDesktop
             Match match = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(true|false)");
             if (!match.Success) return fallback;
             return match.Groups[1].Value == "true";
+        }
+
+        public static double GetDouble(string json, string key, double fallback)
+        {
+            if (string.IsNullOrEmpty(json)) return fallback;
+            Match match = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)");
+            double value;
+            if (!match.Success) return fallback;
+            if (!double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return fallback;
+            return value;
         }
 
         public static string GetObject(string json, string key)

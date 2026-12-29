@@ -92,6 +92,7 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(support, /LILT_HOSTED/);
   assert.match(support, /LILT_MEDIA_HELPER/);
   assert.match(support, /LILT_UPDATE_CHECK/);
+  assert.match(support, /info\.EnvironmentVariables\["NODE_OPTIONS"\] = "--max-old-space-size=80"/, 'the backend runs with a modest V8 heap cap to stay flat during tray soaks');
   assert.match(support, /\/api\/app\/stop/);
   assert.match(support, /WaitForExit\(6000\)/);
   assert.match(support, /\/api\/health/);
@@ -130,9 +131,10 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(app, /hidden\.AllowClose = true;\s*hidden\.Close\(\);/);
   assert.match(app, /WebView2 released/);
 
-  // Tray playback menu, status tooltip, update notifications and crash recovery.
-  assert.match(app, /Spotify playback/);
-  assert.match(app, /playPauseItem\.Text = isPlaying \? "Pause" : "Play"/);
+  // Tray controls (track info + direct playback buttons), status tooltip,
+  // update notifications and crash recovery.
+  assert.match(app, /trackItem\.Text = snapshot\.Playing/);
+  assert.match(app, /playPauseItem\.Text = snapshot\.IsPlaying \? "Pause" : "Play"/);
   assert.match(app, /\/api\/playback\/control/);
   assert.match(app, /\/api\/host/);
   assert.match(app, /TryRestartBackend\(\)/);
@@ -144,6 +146,35 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(app, /\/api\/update\/plan/);
   assert.match(app, /\/api\/update\/cancel-install/);
   assert.match(app, /quitRequested/);
+
+  // 2.4.0 desktop quality-of-life features: native mini-player, rich tray
+  // toggles, track-change notifications and optional global shortcuts.
+  assert.match(packager, /HostWidgets\.cs/);
+  assert.match(app, /Compact mini-player/);
+  assert.match(app, /Track-change notifications/);
+  assert.match(app, /ApplyMiniPlayer\(/);
+  assert.match(app, /ShowTrackToast\(/);
+  assert.match(app, /ApplyShortcuts\(/);
+  assert.match(app, /\/api\/config/);
+  assert.match(app, /\/api\/host/);
+  const widgets = readSource('src/desktop/HostWidgets.cs');
+  assert.match(widgets, /class HostSnapshot/);
+  assert.match(widgets, /class ArtworkLoader/);
+  assert.match(widgets, /class MiniPlayerForm/);
+  assert.match(widgets, /class TrackToast/);
+  assert.match(widgets, /class HotkeyManager/);
+  assert.match(widgets, /RegisterHotKey\(/);
+  assert.match(widgets, /UnregisterHotKey\(/);
+  assert.match(widgets, /ModControl \| ModAlt/);
+  assert.match(widgets, /TopMost = true/, 'the mini-player and toast stay above other windows');
+  assert.match(widgets, /WS_EX_NOACTIVATE/, 'track-change notifications never steal focus');
+  assert.match(widgets, /ShowWithoutActivation/);
+  assert.match(widgets, /"https:\/\/"/, 'only https cover art is downloaded for the native widgets');
+  assert.match(widgets, /MaxEntries = 8/);
+  assert.match(widgets, /GetDouble\(body, "positionMs"/);
+  assert.match(support, /public static double GetDouble\(/);
+  assert.doesNotMatch(app, /playbackMenu/, 'playback controls are direct tray items, not a submenu');
+  assert.doesNotMatch(widgets, /WebView2|CoreWebView2|Microsoft\.Web\.WebView2/, 'the widgets add no browser processes or WebView2');
 });
 
 test('the background service watches its parent and can be asked to quit cleanly', () => {

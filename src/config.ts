@@ -21,6 +21,44 @@ export const CARD_LAYOUT_VALUES = ['lyric', 'song'] as const;
 export type CardLayout = (typeof CARD_LAYOUT_VALUES)[number];
 export const DEFAULT_CARD_LAYOUT: CardLayout = 'lyric';
 
+export const ACCENT_VALUES = ['coral', 'violet', 'mint', 'amber', 'sky'] as const;
+export type AccentName = (typeof ACCENT_VALUES)[number];
+export const DEFAULT_ACCENT: AccentName = 'coral';
+
+export const DENSITY_VALUES = ['comfortable', 'compact'] as const;
+export type DensityName = (typeof DENSITY_VALUES)[number];
+export const DEFAULT_DENSITY: DensityName = 'comfortable';
+
+export const SHORTCUT_ACTIONS = ['playPause', 'next', 'previous', 'toggleWindow', 'togglePresence'] as const;
+export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
+export interface ShortcutConfig {
+  /** Canonical \"Ctrl+Alt+<key>\" strings; empty means off. */
+  playPause: string;
+  next: string;
+  previous: string;
+  toggleWindow: string;
+  togglePresence: string;
+}
+export const DEFAULT_SHORTCUTS: ShortcutConfig = {
+  playPause: '',
+  next: '',
+  previous: '',
+  toggleWindow: '',
+  togglePresence: '',
+};
+export const SHORTCUT_KEYS = [
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+  'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  'Space', 'Left', 'Right', 'Up', 'Down',
+  'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+] as const;
+const SHORTCUT_PATTERN = /^Ctrl\+Alt\+(A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P|Q|R|S|T|U|V|W|X|Y|Z|[0-9]|Space|Left|Right|Up|Down|F(?:[1-9]|1[0-2]))$/;
+
+export function isValidShortcut(value: unknown): value is string {
+  return typeof value === 'string' && (value === '' || SHORTCUT_PATTERN.test(value));
+}
+
 export interface AppConfig {
   /** Discord application (client) ID. Empty turns Discord presence off. */
   discordClientId: string;
@@ -44,6 +82,20 @@ export interface AppConfig {
   autoUpdateCheck: boolean;
   /** Bring the Lilt window up by itself when a song starts playing. */
   openOnPlay: boolean;
+  /** Accent colour for primary controls and highlights. */
+  accent: AccentName;
+  /** Comfortable or compact spacing in the dashboard. */
+  density: DensityName;
+  /** Gentle motion on the Now playing cover art while music plays. */
+  animateArtwork: boolean;
+  /** Disable animations even if Windows motion effects are on. */
+  reducedMotion: boolean;
+  /** Optional small always-on-top player window. */
+  miniPlayer: boolean;
+  /** Optional Windows notification when a new song starts. */
+  notifyTrackChange: boolean;
+  /** Optional global keyboard shortcuts (Ctrl+Alt+key). */
+  shortcuts: ShortcutConfig;
 }
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -58,6 +110,13 @@ export const DEFAULT_CONFIG: AppConfig = {
   statistics: true,
   autoUpdateCheck: true,
   openOnPlay: false,
+  accent: DEFAULT_ACCENT,
+  density: DEFAULT_DENSITY,
+  animateArtwork: true,
+  reducedMotion: false,
+  miniPlayer: false,
+  notifyTrackChange: false,
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
 function isStatusDisplay(value: unknown): value is StatusDisplay {
@@ -66,6 +125,28 @@ function isStatusDisplay(value: unknown): value is StatusDisplay {
 
 function isCardLayout(value: unknown): value is CardLayout {
   return typeof value === 'string' && (CARD_LAYOUT_VALUES as readonly string[]).includes(value);
+}
+
+function isAccent(value: unknown): value is AccentName {
+  return typeof value === 'string' && (ACCENT_VALUES as readonly string[]).includes(value);
+}
+
+function isDensity(value: unknown): value is DensityName {
+  return typeof value === 'string' && (DENSITY_VALUES as readonly string[]).includes(value);
+}
+
+function normalizeShortcuts(raw: unknown): ShortcutConfig {
+  const source = isRecord(raw) ? raw : {};
+  const result: ShortcutConfig = { ...DEFAULT_SHORTCUTS };
+  const used = new Set<string>();
+  for (const action of SHORTCUT_ACTIONS) {
+    const value = source[action];
+    if (isValidShortcut(value) && value !== '' && !used.has(value)) {
+      result[action] = value;
+      used.add(value);
+    }
+  }
+  return result;
 }
 
 /**
@@ -131,6 +212,13 @@ export function normalizeConfig(raw: unknown): AppConfig {
     statistics: typeof raw.statistics === 'boolean' ? raw.statistics : DEFAULT_CONFIG.statistics,
     autoUpdateCheck: typeof raw.autoUpdateCheck === 'boolean' ? raw.autoUpdateCheck : DEFAULT_CONFIG.autoUpdateCheck,
     openOnPlay: typeof raw.openOnPlay === 'boolean' ? raw.openOnPlay : DEFAULT_CONFIG.openOnPlay,
+    accent: isAccent(raw.accent) ? raw.accent : DEFAULT_ACCENT,
+    density: isDensity(raw.density) ? raw.density : DEFAULT_DENSITY,
+    animateArtwork: typeof raw.animateArtwork === 'boolean' ? raw.animateArtwork : DEFAULT_CONFIG.animateArtwork,
+    reducedMotion: typeof raw.reducedMotion === 'boolean' ? raw.reducedMotion : DEFAULT_CONFIG.reducedMotion,
+    miniPlayer: typeof raw.miniPlayer === 'boolean' ? raw.miniPlayer : DEFAULT_CONFIG.miniPlayer,
+    notifyTrackChange: typeof raw.notifyTrackChange === 'boolean' ? raw.notifyTrackChange : DEFAULT_CONFIG.notifyTrackChange,
+    shortcuts: normalizeShortcuts(raw.shortcuts),
   };
 }
 
@@ -151,11 +239,51 @@ export function validateConfigPatch(input: unknown): Partial<AppConfig> {
     patch.discordClientId = value;
   }
 
-  for (const key of ['showWhenPaused', 'listenButton', 'links', 'statistics', 'autoUpdateCheck', 'openOnPlay'] as const) {
+  for (const key of [
+    'showWhenPaused',
+    'listenButton',
+    'links',
+    'statistics',
+    'autoUpdateCheck',
+    'openOnPlay',
+    'animateArtwork',
+    'reducedMotion',
+    'miniPlayer',
+    'notifyTrackChange',
+  ] as const) {
     if (key in input) {
       if (typeof input[key] !== 'boolean') throw new UserError(`${key} must be true or false.`);
       patch[key] = input[key];
     }
+  }
+
+  if ('accent' in input) {
+    if (!isAccent(input.accent)) throw new UserError('Accent must be coral, violet, mint, amber or sky.');
+    patch.accent = input.accent;
+  }
+
+  if ('density' in input) {
+    if (!isDensity(input.density)) throw new UserError('Density must be comfortable or compact.');
+    patch.density = input.density;
+  }
+
+  if ('shortcuts' in input) {
+    if (!isRecord(input.shortcuts)) throw new UserError('Shortcuts must be a JSON object.');
+    const shortcuts: Partial<ShortcutConfig> = {};
+    const seen = new Set<string>();
+    for (const action of SHORTCUT_ACTIONS) {
+      if (!(action in input.shortcuts)) continue;
+      const value = input.shortcuts[action];
+      if (!isValidShortcut(value)) {
+        throw new UserError('Shortcuts must look like Ctrl+Alt+K, or be empty to turn one off.');
+      }
+      if (value !== '') {
+        if (seen.has(value)) throw new UserError('Each shortcut can only be used for one action.');
+        seen.add(value);
+      }
+      shortcuts[action] = value;
+    }
+    patch.shortcuts = shortcuts as ShortcutConfig;
   }
 
   if ('instrumentalText' in input) {

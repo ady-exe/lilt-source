@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -30,11 +31,13 @@ namespace LiltDesktop
         private readonly NotifyIcon tray;
         private readonly ContextMenuStrip menu;
         private readonly ToolStripMenuItem openItem;
-        private readonly ToolStripMenuItem playbackMenu;
+        private readonly ToolStripMenuItem trackItem;
         private readonly ToolStripMenuItem playPauseItem;
         private readonly ToolStripMenuItem nextTrackItem;
         private readonly ToolStripMenuItem previousTrackItem;
         private readonly ToolStripMenuItem pauseItem;
+        private readonly ToolStripMenuItem miniPlayerItem;
+        private readonly ToolStripMenuItem notifyItem;
         private readonly ToolStripMenuItem reconnectItem;
         private readonly ToolStripMenuItem browserItem;
         private readonly ToolStripMenuItem startupItem;
@@ -43,6 +46,12 @@ namespace LiltDesktop
         private readonly System.Windows.Forms.Timer timer;
         private readonly System.Windows.Forms.Timer startupTimer;
         private readonly System.Windows.Forms.Timer disposeWindowTimer;
+        // Created lazily: the default tray-only state stays as small as 2.3.0.
+        private Control dispatcher;
+        private ArtworkLoader artworkLoader;
+        private HotkeyManager hotkeys;
+        private MiniPlayerForm miniPlayer;
+        private TrackToast toast;
         private BackendService backend;
         private BrowserWindow window;
         private bool backendRunning;
@@ -62,6 +71,8 @@ namespace LiltDesktop
         private bool hostWasPlaying;
         private string hostLastTrack = "";
         private string lastUpdateVersion = "";
+        private string shortcutsSignature = "";
+        private string lastShortcutFailure = "";
 
         public LiltApplication(string[] args, string appDir, string localBase, EventWaitHandle showEvent, EventWaitHandle quitEvent)
         {
@@ -111,23 +122,37 @@ namespace LiltDesktop
             this.menu.Items.Add(this.openItem);
             this.menu.Items.Add(new ToolStripSeparator());
 
-            this.playbackMenu = new ToolStripMenuItem("Spotify playback");
-            this.playbackMenu.Enabled = false;
+            // Current track, then direct playback controls (no submenu needed).
+            this.trackItem = new ToolStripMenuItem("Nothing playing right now");
+            this.trackItem.Click += delegate { ShowMainWindow(null); };
+            this.menu.Items.Add(this.trackItem);
             this.playPauseItem = new ToolStripMenuItem("Play");
+            this.playPauseItem.Enabled = false;
             this.playPauseItem.Click += delegate { SendPlayback("playPause"); };
             this.nextTrackItem = new ToolStripMenuItem("Next track");
+            this.nextTrackItem.Enabled = false;
             this.nextTrackItem.Click += delegate { SendPlayback("next"); };
             this.previousTrackItem = new ToolStripMenuItem("Previous track");
+            this.previousTrackItem.Enabled = false;
             this.previousTrackItem.Click += delegate { SendPlayback("previous"); };
-            this.playbackMenu.DropDownItems.Add(this.playPauseItem);
-            this.playbackMenu.DropDownItems.Add(this.nextTrackItem);
-            this.playbackMenu.DropDownItems.Add(this.previousTrackItem);
-            this.menu.Items.Add(this.playbackMenu);
+            this.menu.Items.Add(this.playPauseItem);
+            this.menu.Items.Add(this.nextTrackItem);
+            this.menu.Items.Add(this.previousTrackItem);
 
+            this.menu.Items.Add(new ToolStripSeparator());
             this.pauseItem = new ToolStripMenuItem("Pause Discord presence");
             this.pauseItem.Click += delegate { TogglePresence(); };
             this.menu.Items.Add(this.pauseItem);
+            this.miniPlayerItem = new ToolStripMenuItem("Compact mini-player");
+            this.miniPlayerItem.CheckOnClick = false;
+            this.miniPlayerItem.Click += delegate { SetConfigFromHost("miniPlayer", !miniPlayerItem.Checked); };
+            this.menu.Items.Add(this.miniPlayerItem);
+            this.notifyItem = new ToolStripMenuItem("Track-change notifications");
+            this.notifyItem.CheckOnClick = false;
+            this.notifyItem.Click += delegate { SetConfigFromHost("notifyTrackChange", !notifyItem.Checked); };
+            this.menu.Items.Add(this.notifyItem);
 
+            this.menu.Items.Add(new ToolStripSeparator());
             this.reconnectItem = new ToolStripMenuItem("Reconnect Discord");
             this.reconnectItem.Click += delegate { ReconnectDiscord(); };
             this.menu.Items.Add(this.reconnectItem);
@@ -160,7 +185,11 @@ namespace LiltDesktop
             this.tray.Text = "Lilt - lyrics on your Discord status";
             this.tray.ContextMenuStrip = this.menu;
             this.tray.Visible = true;
-            this.tray.DoubleClick += delegate { ShowMainWindow(null); };
+            // Left click opens the dashboard; right click opens the menu.
+            this.tray.MouseUp += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) ShowMainWindow(null);
+            };
 
             try { SystemEvents.SessionEnding += OnSessionEnding; } catch { }
 
@@ -442,6 +471,7 @@ namespace LiltDesktop
             HostLog.Write("Windows session ending; stopping background service.");
             try { if (timer != null) timer.Stop(); } catch { }
             try { if (startupTimer != null) startupTimer.Stop(); } catch { }
+            try { if (hotkeys != null) hotkeys.Dispose(); } catch { }
             try { if (backend != null) backend.Stop(); } catch { }
             backendRunning = false;
         }
@@ -541,52 +571,7 @@ namespace LiltDesktop
                 return;
             }
 
-            bool playing = MiniJson.GetBool(body, "playing", false);
-            bool isPlaying = MiniJson.GetBool(body, "isPlaying", false);
-            string title = MiniJson.GetString(body, "title") ?? "";
-            string artist = MiniJson.GetString(body, "artist") ?? "";
-            bool openOnPlay = MiniJson.GetBool(body, "openOnPlay", false);
-            bool presencePaused = MiniJson.GetBool(body, "presencePaused", false);
-            if (presencePaused != isPaused)
-            {
-                isPaused = presencePaused;
-                UpdatePauseText();
-            }
-
-            string trackKey = title + "\u0001" + artist;
-            if (!hostPollInitialized)
-            {
-                hostPollInitialized = true;
-                hostWasPlaying = playing;
-                hostLastTrack = trackKey;
-            }
-            else
-            {
-                bool trackChanged = playing && (!hostWasPlaying || trackKey != hostLastTrack);
-                hostWasPlaying = playing;
-                hostLastTrack = trackKey;
-                if (openOnPlay && trackChanged && window == null && !browserFallback)
-                {
-                    ShowMainWindow(null);
-                }
-            }
-
-            try
-            {
-                this.tray.Text = playing
-                    ? Truncate("Lilt - " + title + " - " + artist, 63)
-                    : "Lilt - lyrics on your Discord status";
-            }
-            catch { }
-            try
-            {
-                this.playbackMenu.Enabled = playing;
-                this.playPauseItem.Enabled = playing;
-                this.nextTrackItem.Enabled = playing;
-                this.previousTrackItem.Enabled = playing;
-                this.playPauseItem.Text = isPlaying ? "Pause" : "Play";
-            }
-            catch { }
+            ApplyHostSnapshot(HostSnapshot.Parse(body));
 
             string updateJson = MiniJson.GetObject(body, "update") ?? "";
             bool updateAvailable = MiniJson.GetBool(updateJson, "available", false);
@@ -610,6 +595,261 @@ namespace LiltDesktop
             {
                 StartUpdate();
             }
+        }
+
+        /// <summary>
+        /// Applies one /api/host snapshot to the tray menu, the optional
+        /// mini-player, track-change notifications and the optional global
+        /// shortcuts.
+        /// </summary>
+        private void ApplyHostSnapshot(HostSnapshot snapshot)
+        {
+            if (snapshot.PresencePaused != isPaused)
+            {
+                isPaused = snapshot.PresencePaused;
+                UpdatePauseText();
+            }
+
+            string trackKey = snapshot.Title + "\u0001" + snapshot.Artist;
+            if (!hostPollInitialized)
+            {
+                hostPollInitialized = true;
+                hostWasPlaying = snapshot.Playing;
+                hostLastTrack = trackKey;
+            }
+            else
+            {
+                bool trackChanged = snapshot.Playing && (!hostWasPlaying || trackKey != hostLastTrack);
+                hostWasPlaying = snapshot.Playing;
+                hostLastTrack = trackKey;
+                if (trackChanged)
+                {
+                    if (snapshot.OpenOnPlay && window == null && !browserFallback)
+                    {
+                        ShowMainWindow(null);
+                    }
+                    if (snapshot.NotifyTrackChange)
+                    {
+                        ShowTrackToast(snapshot);
+                    }
+                }
+            }
+
+            try
+            {
+                this.tray.Text = snapshot.Playing
+                    ? Truncate("Lilt - " + snapshot.Title + " - " + snapshot.Artist, 63)
+                    : "Lilt - lyrics on your Discord status";
+            }
+            catch { }
+            try
+            {
+                this.trackItem.Text = snapshot.Playing
+                    ? Truncate(snapshot.Title + " \u2014 " + snapshot.Artist, 52)
+                    : "Nothing playing right now";
+                this.playPauseItem.Enabled = snapshot.Playing && snapshot.CanPlayPause;
+                this.nextTrackItem.Enabled = snapshot.Playing && snapshot.CanNext;
+                this.previousTrackItem.Enabled = snapshot.Playing && snapshot.CanPrevious;
+                this.playPauseItem.Text = snapshot.IsPlaying ? "Pause" : "Play";
+                this.miniPlayerItem.Checked = snapshot.MiniPlayer;
+                this.notifyItem.Checked = snapshot.NotifyTrackChange;
+            }
+            catch { }
+
+            ApplyMiniPlayer(snapshot);
+            ApplyShortcuts(snapshot);
+        }
+
+        private void ApplyMiniPlayer(HostSnapshot snapshot)
+        {
+            if (snapshot.MiniPlayer && !exiting && !updating)
+            {
+                EnsureArtworkLoader();
+                if (miniPlayer == null || miniPlayer.IsDisposed)
+                {
+                    miniPlayer = new MiniPlayerForm(
+                        delegate(string action) { SendPlayback(action); },
+                        delegate { ShowMainWindow(null); },
+                        delegate
+                        {
+                            HostLog.Write("Mini-player closed from its window.");
+                            SetConfigFromHost("miniPlayer", false);
+                        });
+                    miniPlayer.PlaceBottomRight();
+                }
+                if (!miniPlayer.Visible)
+                {
+                    miniPlayer.Show();
+                    HostLog.Write("Mini-player opened.");
+                }
+                miniPlayer.UpdateSnapshot(snapshot);
+                string url = snapshot.ArtworkUrl ?? "";
+                if (!string.Equals(miniPlayer.ArtworkUrl, url, StringComparison.Ordinal))
+                {
+                    Bitmap cached = CachedArtwork(url);
+                    miniPlayer.SetArtworkUrl(url, cached);
+                    if (!string.IsNullOrEmpty(url) && cached == null) RequestArtwork(url);
+                }
+            }
+            else if (miniPlayer != null && miniPlayer.Visible)
+            {
+                miniPlayer.Hide();
+                HostLog.Write("Mini-player hidden.");
+            }
+        }
+
+        private void ShowTrackToast(HostSnapshot snapshot)
+        {
+            if (exiting || updating || string.IsNullOrEmpty(snapshot.Title)) return;
+            EnsureArtworkLoader();
+            if (toast == null || toast.IsDisposed)
+            {
+                toast = new TrackToast(delegate { ShowMainWindow(null); });
+            }
+            string url = snapshot.ArtworkUrl ?? "";
+            Bitmap cached = CachedArtwork(url);
+            int lift = (miniPlayer != null && miniPlayer.Visible) ? miniPlayer.Height : 0;
+            if (toast.Visible) toast.Hide();
+            toast.Present(snapshot.Title, snapshot.Artist, url, cached, lift);
+            HostLog.Write("Track notification: " + snapshot.Title + " - " + snapshot.Artist);
+            if (!string.IsNullOrEmpty(url) && cached == null) RequestArtwork(url);
+        }
+
+        private void EnsureArtworkLoader()
+        {
+            if (artworkLoader != null) return;
+            // One tiny hidden control marshals artwork downloads back to the UI thread.
+            dispatcher = new Control();
+            try { IntPtr unused = dispatcher.Handle; } catch { }
+            artworkLoader = new ArtworkLoader(dispatcher);
+        }
+
+        private Bitmap CachedArtwork(string url)
+        {
+            return artworkLoader == null ? null : artworkLoader.Cached(url);
+        }
+
+        private void RequestArtwork(string url)
+        {
+            EnsureArtworkLoader();
+            artworkLoader.Request(url, delegate(Bitmap bitmap)
+            {
+                if (bitmap == null || exiting) return;
+                if (miniPlayer != null && miniPlayer.Visible && miniPlayer.ArtworkUrl == url)
+                {
+                    miniPlayer.SetArtwork(url, bitmap);
+                }
+                if (toast != null && toast.Visible && toast.ArtworkUrl == url)
+                {
+                    toast.SetArtwork(url, bitmap);
+                }
+            });
+        }
+
+        /// <summary>Persist a dashboard setting from the tray or the mini-player.</summary>
+        private void SetConfigFromHost(string key, bool value)
+        {
+            if (exiting || updating) return;
+            if (!EnsureBackendRunning())
+            {
+                ShowBalloon("Lilt isn't running", "Open Lilt to restart it.", ToolTipIcon.Warning);
+                return;
+            }
+            HttpResult result = Http.PostJson(
+                dashboardUrl + "/api/config",
+                "{\"" + key + "\":" + (value ? "true" : "false") + "}",
+                3000);
+            if (!result.Ok)
+            {
+                HostLog.Write("Could not change " + key + ": " + result.Error);
+                ShowBalloon("Lilt", "Couldn't change that setting: " + (result.Error ?? "unknown error"), ToolTipIcon.Warning);
+                PollHost();
+                return;
+            }
+            PollHost();
+        }
+
+        private void ApplyShortcuts(HostSnapshot snapshot)
+        {
+            string signature = snapshot.ShortcutKey();
+            if (signature == shortcutsSignature) return;
+            shortcutsSignature = signature;
+            Dictionary<string, string> map = new Dictionary<string, string>();
+            map["playPause"] = snapshot.ShortcutPlayPause;
+            map["next"] = snapshot.ShortcutNext;
+            map["previous"] = snapshot.ShortcutPrevious;
+            map["toggleWindow"] = snapshot.ShortcutToggleWindow;
+            map["togglePresence"] = snapshot.ShortcutTogglePresence;
+            int registered = 0;
+            foreach (string value in map.Values)
+            {
+                if (!string.IsNullOrEmpty(value)) registered++;
+            }
+            if (registered == 0)
+            {
+                if (hotkeys != null)
+                {
+                    hotkeys.Dispose();
+                    hotkeys = null;
+                }
+                lastShortcutFailure = "";
+                HostLog.Write("Global shortcuts registered: 0.");
+                return;
+            }
+            if (hotkeys == null) hotkeys = new HotkeyManager();
+            string failed = hotkeys.Configure(map, OnHotkey);
+            int failedCount = string.IsNullOrEmpty(failed) ? 0 : failed.Split(',').Length;
+            int succeeded = Math.Max(0, registered - failedCount);
+            HostLog.Write("Global shortcuts registered: " + succeeded.ToString(CultureInfo.InvariantCulture)
+                + (string.IsNullOrEmpty(failed) ? "." : "; unavailable: " + failed + "."));
+            if (failed != lastShortcutFailure)
+            {
+                lastShortcutFailure = failed;
+                if (!string.IsNullOrEmpty(failed))
+                {
+                    HostLog.Write("Global shortcut already in use by another app: " + failed);
+                    ShowBalloon(
+                        "Shortcut unavailable",
+                        failed + " is already used by another app. Pick another key in Settings.",
+                        ToolTipIcon.Warning);
+                }
+            }
+        }
+
+        private void OnHotkey(string action)
+        {
+            if (exiting || updating) return;
+            if (action == "playPause")
+            {
+                SendPlayback("playPause");
+            }
+            else if (action == "next")
+            {
+                SendPlayback("next");
+            }
+            else if (action == "previous")
+            {
+                SendPlayback("previous");
+            }
+            else if (action == "toggleWindow")
+            {
+                ToggleMainWindow();
+            }
+            else if (action == "togglePresence")
+            {
+                TogglePresence();
+            }
+        }
+
+        private void ToggleMainWindow()
+        {
+            if (exiting || updating) return;
+            if (window != null && !window.IsDisposed && window.Visible)
+            {
+                try { window.Close(); } catch { }
+                return;
+            }
+            ShowMainWindow(null);
         }
 
         private static string Truncate(string value, int maxLength)
@@ -778,6 +1018,19 @@ namespace LiltDesktop
             try { if (timer != null) { timer.Stop(); timer.Dispose(); } } catch { }
             try { if (startupTimer != null) { startupTimer.Stop(); startupTimer.Dispose(); } } catch { }
             try { if (disposeWindowTimer != null) { disposeWindowTimer.Stop(); disposeWindowTimer.Dispose(); } } catch { }
+            try { if (hotkeys != null) hotkeys.Dispose(); } catch { }
+            if (toast != null)
+            {
+                try { toast.AllowRealClose(); toast.Close(); toast.Dispose(); } catch { }
+                toast = null;
+            }
+            if (miniPlayer != null)
+            {
+                try { miniPlayer.AllowRealClose(); miniPlayer.Close(); miniPlayer.Dispose(); } catch { }
+                miniPlayer = null;
+            }
+            try { if (artworkLoader != null) artworkLoader.Dispose(); } catch { }
+            try { if (dispatcher != null) dispatcher.Dispose(); } catch { }
             if (window != null)
             {
                 try

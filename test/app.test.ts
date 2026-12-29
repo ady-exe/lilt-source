@@ -428,17 +428,13 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(prefsResponse.status, 200);
   const prefs = (await prefsResponse.json()) as DashboardState;
   assert.deepEqual(prefs.config, {
-    discordClientId: '',
+    ...DEFAULT_CONFIG,
     showWhenPaused: false,
     listenButton: false,
     links: false,
     instrumentalText: 'La la',
-    lyricDelayMs: 0,
     statusDisplay: 'app',
     cardLayout: 'song',
-    statistics: true,
-    autoUpdateCheck: true,
-    openOnPlay: false,
   });
   assert.equal(prefs.nowPlaying?.lyrics.line, 'First sung line');
   // A song-first card with app-name member status: the card lines follow the
