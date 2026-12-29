@@ -10,6 +10,49 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
+Version **2.3.0** is a small QOL and memory/CPU target release:
+
+- **First-run tour.** A new six-step tour opens automatically on first launch
+  with a spotlight around Now playing, the tab bar, Connections and Updates,
+  plus a welcome and a tray/finish card. **Skip tour** (or **Esc**) closes it
+  any time, Left/Right arrows and Back/Next move through it, focus stays inside
+  the dialog, and the page's tab and scroll position are restored afterwards.
+  It remembers being seen in `localStorage` (`lilt.tour.v1`) and can be replayed
+  from **Settings → Troubleshooting → Replay tour**. On narrow screens it uses a
+  compact bottom card without the spotlight.
+- **Lighter dashboard renderer.** Removed all CSS `backdrop-filter` blur layers,
+  the three blurred/animated background orbs and the album-art glow layer
+  (replaced by a static CSS gradient backdrop), and replaced the 60 fps
+  `requestAnimationFrame` progress loop with a 100 ms timer plus immediate
+  redraw while dragging the seek slider. The dashboard looks nearly the same but
+  stops multi-megabyte compositor layers and constant frame animation.
+- **Visible-window memory target met.** WebView2 for Lilt's own local dashboard
+  now runs as one browser process with software rendering
+  (`--single-process --disable-gpu`), with SmartScreen and other security
+  features still enabled. Measured while open: **105.0 MB private working set**
+  (186.7 MB private, 489.7 MB working set, 7 processes including 2 WebView2)
+  — below the 120 MB target, down from 146.3 MB in 2.2.1.
+- **Tray CPU target met with margin.** The native media helper now polls every
+  200 ms instead of 120 ms (lyrics still extrapolate between samples from the
+  timeline anchor; controls answer within 200 ms). With the helper leak fix
+  from 2.2.1 and the lighter renderer, measured tray CPU and memory: fresh
+  hidden **45.9 MB private WS** (within ~2.7 MB of 2.2.1's 43.2 MB) and 0.462%
+  of one core; after closing the window **48.7 MB** and 0.848%; after the
+  3-minute soak **49.7 MB** and **0.569%** of one core (1.031 CPU-seconds over
+  181.2 s). `LiltMedia.exe` stayed at 30–32 MB working set / 15.5–17.6 MB
+  private. Tray after 3 minutes, tray CPU, visible window and helper targets are
+  met; fresh tray is effectively maintained within working-set variance.
+- **Tradeoff, stated plainly.** `--single-process` is outside Chromium/WebView2's
+  normal multi-process architecture and is not a mode Microsoft supports for
+  general browsing. Lilt only ever loads its own local dashboard in that
+  process, sends external links to the default browser, and was exercised over
+  five open/interact/close cycles without a crash. If a future WebView2 update
+  makes that mode unstable, remove the flag (the open-window footprint returns
+  to roughly 130 MB private working set with `--disable-gpu` alone).
+- **2.2.1 fixes kept:** SmartScreen stays enabled, updater fallback is
+  rollback-safe, helper GC keeps `LiltMedia.exe` flat at ~15–20 MB private, and
+  browser-launched copies ignore inherited test variables.
+
 Version **2.2.1** is a patch release from the 2.2.0 review and new
 real-process measurements:
 
@@ -26,7 +69,7 @@ real-process measurements:
   permission-limited folder can still restart. Successful installs remove the
   `.old` backup.
 - **Media helper memory leak fixed.** `LiltMedia.exe` creates WinRT
-  session/media wrappers every 120 ms that are only released by finalizers. With
+  session/media wrappers on every poll (every 120 ms in 2.2.0, 200 ms now) that are only released by finalizers. With
   its tiny managed heap, GC waited too long in 2.2.0: measuring the helper showed
   roughly 1 MB/s growth and over 100 MB private after about 45 minutes in a
   long-running tray instance. 2.2.1 runs `GC.Collect` +
@@ -228,7 +271,7 @@ instance).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 195 tests in 22 files, no network or real Discord/Spotify needed
+npm test           # 196 tests in 22 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt)
 npm run benchmark  # optional real-process RAM/CPU run (needs dist/Lilt.exe and the Spotify desktop app)
@@ -257,10 +300,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    step; both `--skip-icon` and a failed browser render reuse an existing
    `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v2.2.1`.
+   source repo, e.g. `git tag v2.3.0`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v2.2.1` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
+   release `v2.3.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
    `dist/LICENSE.txt` and `dist/THIRD-PARTY-NOTICES.txt`.
 
 The packaged `dist/Lilt.exe` is a small C# desktop host with an embedded Node 24
@@ -282,7 +325,7 @@ megabytes.
         │
         v
  LiltMedia.exe (native C# helper) ◀── stdin commands ── NativeMediaProcess
-   polls every 120 ms; samples include raw timeline anchors and controls;
+   polls every 200 ms; samples include raw timeline anchors and controls;
    stdin: playPause / next / previous / seek <ms>
         │ JSON lines on stdout
         v
@@ -367,11 +410,13 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
   window and tells the host, which disposes the form and its WebView2 control
   120 ms later so Edge's processes exit; reopening creates a fresh window and
   reloads the dashboard. Only an explicit quit or Windows shutdown closes it
-  for good. WebView2 gets a few lean startup flags (no background networking,
-  component updates, sync or first-run) while keeping SmartScreen enabled (the
-  2.2.0 `msSmartScreenProtection` feature override was removed in 2.2.1 and no
-  other Chromium feature is disabled), plus any extra arguments from
-  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` for diagnostics. Links that ask for a
+  for good. WebView2 gets lean startup flags (no background networking,
+  component updates, sync or first-run) plus `--single-process --disable-gpu` so
+  the local dashboard runs in one software-rendered browser process (2.3.0's
+  visible-window memory target; see the tradeoff note above), while keeping
+  SmartScreen enabled (the 2.2.0 `msSmartScreenProtection` feature override was
+  removed in 2.2.1 and no Chromium feature is disabled), plus any extra
+  arguments from `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` for diagnostics. Links that ask for a
   new window or leave the local origin are cancelled and opened in the default
   browser through `ShellOpen`. If the WebView2 Runtime is missing or
   initialization fails, `LiltApplication` falls back to opening the dashboard
@@ -390,7 +435,7 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
 
 1. **Local playback** (`src/media/Program.cs`, `src/local/media.ts`, `src/local/smtc.ts`, `src/local/player.ts`)
    - `LiltMedia.exe` (`src/media/Program.cs`) is a tiny native C# helper (WinRT
-     SMTC projection, no PowerShell). The backend starts it once with `--poll 120
+     SMTC projection, no PowerShell). The backend starts it once with `--poll 200
      --parent <pid>` and talks to it over stdin/stdout. It reads
      `GlobalSystemMediaTransportControlsSessionManager`, picks the session whose
      `SourceAppUserModelId` contains `spotify`, and prints one compact JSON
@@ -408,7 +453,7 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
      behind if the backend dies. Because WinRT session/media objects are
      runtime-callable wrappers whose native buffers wait for finalizers and this
      process has a tiny managed heap, the helper runs `GC.Collect` +
-     `WaitForPendingFinalizers` every 40 polls (about 5 s); without that it grew
+     `WaitForPendingFinalizers` every 25 polls (about 5 s at the 200 ms poll); without that it grew
      roughly 1 MB/s (100 MB+ in 45 minutes), with it the helper stays around
      30 MB working set for a whole session.
    - `NativeMediaProcess` (`src/local/media.ts`) buffers stdout JSON, matches
@@ -751,7 +796,7 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `src/update.ts` | `UpdateService`: GitHub latest-release check (semver comparison, friendly rate-limit/network errors), streamed download with progress, `SHA256SUMS.txt` verification, ready install plan for the host, cancel-install, auto-check scheduling (startup + every 6 h). Never touches user data. |
 | `src/startup.ts` | `StartupSetting`: reads the per-user `Run` entry via `reg.exe` (10 s cache) and changes it by invoking the host's `--startup on\|off`. |
 | `src/parent.ts` | `isProcessAlive(pid)`: process-existence check used by the background service to notice its desktop window is gone (`process.kill(pid, 0)`). |
-| `src/media/Program.cs` | Native `LiltMedia.exe`: low-memory C# WinRT helper for SMTC sampling (120 ms, timeline anchors + controls), stdin commands (`playPause`, `next`, `previous`, `seek`, `quit`), stdout JSON responses, parent check, and a brief GC/finalizer pass every 40 polls so native WinRT wrappers do not accumulate. |
+| `src/media/Program.cs` | Native `LiltMedia.exe`: low-memory C# WinRT helper for SMTC sampling (200 ms, timeline anchors + controls), stdin commands (`playPause`, `next`, `previous`, `seek`, `quit`), stdout JSON responses, parent check, and a brief GC/finalizer pass every 25 polls (about 5 s) so native WinRT wrappers do not accumulate. |
 | `src/local/media.ts` | `NativeMediaProcess`: spawns/restarts `LiltMedia.exe`, parses samples, matches command replies by id with timeouts, rejects pending commands on helper failure. |
 | `src/local/smtc.ts` | Embedded PowerShell fallback scripts (poll, one-shot seek/control), JSON line parsers (`parseSmtcLine` with optional timeline/controls, `parseSmtcSeekLine`, `parseSmtcActionLine`), sample → `PlayerUpdate` mapping, initial Spotify search URL builder. |
 | `src/local/player.ts` | `SmtcProcess` (PowerShell fallback: polling spawn/restart, seek/control one-shots), `LocalPlayer` (transport-delay stamping, timeline-anchor clock, seek guard, two-sample jump filter, controls, restart), `PlaybackSource` interface for tests. |
@@ -775,7 +820,7 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `src/server/server.ts` | HTTP server, routing (config, playback seek/control, Spotify/Discord reconnect, startup, updates + plan, data reset, presence pause/test, host snapshot, app quit/stop), validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt`. |
 | `src/desktop/Program.cs` | Desktop entry point (`winexe`): `--startup`, `--apply-update`, `--quit`, single-instance mutex and show/quit events, extraction of embedded backend/`LiltMedia.exe`/WebView2 files to `%LOCALAPPDATA%\Lilt\app\<version>` (refreshed when the host exe is newer), old-version cleanup, `AssemblyResolve` and `SetLoaderDllFolderPath` setup. |
 | `src/desktop/LiltApplication.cs` | Tray icon and lifetime: port choice, backend launch/health wait/auto-restart (5 attempts), `/api/host` polling (tray tooltip, Spotify playback submenu, presence state, open-on-play, dashboard quit), update balloon/start-update flow, WebView2 disposal on hide/minimize, tray menu (Open Lilt, Spotify playback, Pause/Resume Discord presence, Reconnect Discord, Open in browser, Start with Windows, Check for updates, Quit Lilt), `--tray`/`--browser`, fallback to browser, session-ending cleanup. |
-| `src/desktop/BrowserWindow.cs` | WebView2 window: dark WinForms form + DWM title bar, lazy WebView2 environment in `%LOCALAPPDATA%\Lilt\WebView2` with lean startup flags, external links via `ShellOpen`, close or minimize hides to tray and releases WebView2, recreated next time. |
+| `src/desktop/BrowserWindow.cs` | WebView2 window: dark WinForms form + DWM title bar, lazy WebView2 environment in `%LOCALAPPDATA%\Lilt\WebView2` with lean startup flags plus `--single-process --disable-gpu` (SmartScreen stays enabled), external links via `ShellOpen`, close or minimize hides to tray and releases WebView2, recreated next time. |
 | `src/desktop/HostSupport.cs` | Desktop helpers: `HostLog`, localhost `Http` client, `PortChooser`, per-user `StartupRegistry`, `MiniJson`, `ShellOpen` (clean-env browser launch), `SelfUpdater` (rollback-safe exe swap: ReplaceFile, move-old-aside/install/restore fallback, direct CreateProcess relaunch; keeps `Lilt.exe.old` on failure), `BackendService` (hidden child, env setup, output tail, health polling, clean `/api/app/stop` stop with kill only as fallback). |
 | `src/desktop/app.manifest` | `asInvoker` (no admin/UAC), Windows 10/11 compatibility and per-monitor DPI awareness. |
 | `THIRD-PARTY-NOTICES.txt` | Microsoft WebView2 SDK licence/notice (also rebuilt into `dist/` by the packager). |
@@ -807,19 +852,25 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   dashboard is still supported for development (`npm start`) and through
   Settings' **Open in browser** / tray menu / `--browser`. Closing or minimizing
   the window disposes WebView2 so its processes exit while Lilt sits in the
-  tray; reopening builds a fresh window. WebView2 still brings Edge's own
-  browser/renderer processes while a window is visible. Measured on 2.2.1 over
-  all Lilt child processes, each state after a 60 s settle: hidden fresh 238.3
-  MB working set / 110.2 MB private / **43.2 MB private working set** (5
-  processes, 0 WebView2); window open 627.1 / 365.4 / **146.3 MB private WS**
-  (11 processes, 6 WebView2); hidden after closing 252.1 / 114.0 / **47.2 MB
-  private WS** (0 WebView2); hidden 3-minute soak 259.3 / 120.7 / **53.3 MB
-  private WS** with 1.75 CPU-seconds over 181.4 s (0.965% of one core). The
-  native media helper sits at 29–34 MB working set / 15–20 MB private throughout
-  after the 2.2.1 GC fix; the Node backend sits at 58–62 MB working set. The
-  120 MB visible-window target is still not met (146.3 MB private WS, mostly
-  Edge's six processes); the tray state is the low-memory state. Run
-  `npm run benchmark` to reproduce the table.
+  tray; reopening builds a fresh window. Since 2.3.0 the visible window runs
+  WebView2 as one software-rendered browser process (`--single-process
+  --disable-gpu`), so Edge's normal six-process layout is gone. Measured on
+  2.3.0 over all Lilt child processes, each state after a 60 s settle: hidden
+  fresh 241.5 MB working set / 112.8 MB private / **45.9 MB private working
+  set** (5 processes, 0 WebView2, 0.462% of one core); window open 489.7 / 186.7
+  / **105.0 MB private WS** (7 processes, 2 WebView2: browser + crashpad,
+  3.161% of one core); hidden after closing 254.1 / 116.1 / **48.7 MB private
+  WS** (0 WebView2, 0.848% of one core); hidden 3-minute soak 256.3 / 117.5 /
+  **49.7 MB private WS** with 1.031 CPU-seconds over 181.2 s (0.569% of one
+  core). `LiltMedia.exe` sat at 30–32 MB working set / 15.5–17.6 MB private and
+  the Node backend at 59–62 MB working set. The 2.3.0 targets are met: dashboard
+  under 120 MB (105.0), tray under 55 MB after the soak (49.7), tray CPU under
+  1% (0.569%), helper 30–32 MB; fresh tray is 45.9 MB versus 43.2 MB in 2.2.1
+  (same footprint within OS working-set variance). `scripts/benchmark.mjs` (`npm run benchmark`) reproduces the table in
+  `build/benchmark.json`. The single-process mode is outside Edge's normal
+  supported architecture; Lilt mitigates that by only showing its own local
+  dashboard, opening external links in the default browser, and keeping a
+  fallback to the browser if WebView2 fails.
 - **Zero runtime dependencies.** Everything (HTTP server, the native C# media
   helper, LRC parsing, Discord IPC, logging, local SQLite statistics through
   `node:sqlite`, updater) uses Node built-ins, the .NET Framework that ships

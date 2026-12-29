@@ -11,11 +11,7 @@
   <script src="/dashboard.js" defer></script>
 </head>
 <body>
-  <div class="backdrop" aria-hidden="true">
-    <span class="orb orb-one"></span>
-    <span class="orb orb-two"></span>
-    <span class="orb orb-three"></span>
-  </div>
+  <div class="backdrop" aria-hidden="true"></div>
 
   <div class="page">
     <header class="topbar">
@@ -59,8 +55,6 @@
     <main class="panels">
       <div class="tab-panel tab-panel--now" id="panel-now" role="tabpanel" aria-labelledby="tab-now" data-panel="now">
       <section class="now" id="now" data-mode="idle" aria-label="Now playing preview">
-        <div class="now-art-glow" id="now-glow" aria-hidden="true"></div>
-
         <div class="now-top">
           <span class="eyebrow">
             <span class="eyebrow-bars" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -420,7 +414,7 @@
               <p class="spotify-note" id="spotify-note">Open the Spotify desktop app and play a song. No Spotify login or Premium needed.</p>
             </form>
 
-            <section class="panel" aria-labelledby="updates-heading">
+            <section class="panel" id="updates-panel" aria-labelledby="updates-heading">
               <div class="panel-head">
                 <div>
                   <h2 id="updates-heading">Updates</h2>
@@ -430,7 +424,7 @@
 
               <div class="update-card" id="update-card" data-status="idle">
                 <div class="update-copy">
-                  <strong id="update-title">Lilt 2.2.1</strong>
+                  <strong id="update-title">Lilt 2.3.0</strong>
                   <span id="update-detail">Ready to check for updates.</span>
                 </div>
                 <div class="update-progress" id="update-progress" hidden aria-hidden="true"><span id="update-progress-fill"></span></div>
@@ -500,13 +494,16 @@
                 <div>
                   <h2 id="help-heading">Troubleshooting</h2>
                 </div>
-                <button type="button" class="btn btn-small" id="copy-diagnostics-settings">Copy diagnostics</button>
+                <div class="help-tools">
+                  <button type="button" class="btn btn-small" id="replay-tour">Replay tour</button>
+                  <button type="button" class="btn btn-small" id="copy-diagnostics-settings">Copy diagnostics</button>
+                </div>
               </div>
               <p class="help-note" id="help-note">Everything Lilt needs is on this PC.</p>
               <dl class="path-list compact">
                 <div>
                   <dt>Version</dt>
-                  <dd id="about-version">2.2.1</dd>
+                  <dd id="about-version">2.3.0</dd>
                 </div>
                 <div>
                   <dt>Data</dt>
@@ -524,7 +521,7 @@
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">2.2.1</span></span>
+      <span>Lilt <span id="version">2.3.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>
@@ -535,5 +532,25 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="tour" id="tour" hidden>
+    <div class="tour-shade" aria-hidden="true"></div>
+    <div class="tour-spotlight" id="tour-spotlight" aria-hidden="true" hidden></div>
+    <section class="tour-card" id="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title" tabindex="-1">
+      <div class="tour-top">
+        <span class="tour-kicker" id="tour-kicker">Quick tour</span>
+        <button type="button" class="tour-skip" id="tour-skip">Skip tour</button>
+      </div>
+      <h2 id="tour-title"></h2>
+      <p id="tour-text"></p>
+      <div class="tour-bottom">
+        <div class="tour-dots" id="tour-dots" aria-hidden="true"></div>
+        <div class="tour-actions">
+          <button type="button" class="btn btn-small" id="tour-back">Back</button>
+          <button type="button" class="btn btn-primary btn-small" id="tour-next">Next</button>
+        </div>
+      </div>
+    </section>
+  </div>
 </body>
 </html>

@@ -52,7 +52,7 @@ export class NativeMediaProcess implements PlaybackSource {
 
   constructor(options: NativeMediaOptions) {
     this.helperPath = options.helperPath;
-    this.pollMs = options.pollMs ?? 120;
+    this.pollMs = options.pollMs ?? 200;
     this.restartDelayMs = options.restartDelayMs ?? 800;
     this.commandTimeoutMs = options.commandTimeoutMs ?? 5000;
     this.log = options.log ?? null;

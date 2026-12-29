@@ -10,7 +10,6 @@
 
   var el = {
     now: byId('now'),
-    glow: byId('now-glow'),
     eyebrow: byId('now-eyebrow-text'),
     badge: byId('now-badge'),
     artWrap: byId('now-art-wrap'),
@@ -71,6 +70,18 @@
     helpNote: byId('help-note'),
     copyDiagnostics: byId('copy-diagnostics'),
     copyDiagnosticsSettings: byId('copy-diagnostics-settings'),
+    replayTour: byId('replay-tour'),
+    // First-run tour
+    tour: byId('tour'),
+    tourCard: byId('tour-card'),
+    tourSpotlight: byId('tour-spotlight'),
+    tourKicker: byId('tour-kicker'),
+    tourTitle: byId('tour-title'),
+    tourText: byId('tour-text'),
+    tourDots: byId('tour-dots'),
+    tourBack: byId('tour-back'),
+    tourNext: byId('tour-next'),
+    tourSkip: byId('tour-skip'),
     settingsDataDir: byId('settings-data-dir'),
     settingsBackupDir: byId('settings-backup-dir'),
     aboutVersion: byId('about-version'),
@@ -154,6 +165,12 @@
   var firstStateHandled = false;
   var updateToastShown = '';
   var copiedTimer = 0;
+  var TOUR_KEY = 'lilt.tour.v1';
+  var tourActive = false;
+  var tourIndex = 0;
+  var tourStartTab = 'now';
+  var tourTimer = 0;
+  var tourFrame = 0;
 
   // Keys for the large sections so they are only rebuilt when their content changes.
   var statsKey = '';
@@ -320,6 +337,9 @@
     if (!hasHash && !state.config.discordClientId) {
       selectTab('settings', { scroll: false, updateHash: false });
     }
+    window.setTimeout(function () {
+      maybeStartTour();
+    }, 650);
   }
 
   // A successful seek returns fresh state from the server. Apply it even if a
@@ -756,7 +776,6 @@
     el.artWrap.dataset.hasArt = 'false';
     el.art.hidden = true;
     el.art.removeAttribute('src');
-    el.glow.style.backgroundImage = '';
   }
 
   function showArt(url) {
@@ -773,7 +792,6 @@
       el.art.src = url;
       el.art.hidden = false;
       el.artWrap.dataset.hasArt = 'true';
-      el.glow.style.backgroundImage = 'url("' + url.replace(/"/g, '%22') + '")';
     };
     loader.onerror = function () {
       // Covers both a failed request and an image that was previously cached as missing.
@@ -782,7 +800,6 @@
       el.artWrap.dataset.hasArt = 'false';
       el.art.hidden = true;
       el.art.removeAttribute('src');
-      el.glow.style.backgroundImage = '';
     };
     loader.src = url;
   }
@@ -1390,7 +1407,6 @@
         if (el.seekSlider.value !== seconds) el.seekSlider.value = seconds;
       }
     }
-    window.requestAnimationFrame(drawProgress);
   }
 
   // ---------------------------------------------------------------------------
@@ -1451,6 +1467,7 @@
     seek.dragging = true;
     seek.dragSeconds = Number(el.seekSlider.value);
     syncSeekUiState();
+    drawProgress();
   }
 
   function handleSeekChange() {
@@ -1460,6 +1477,264 @@
     if (!Number.isFinite(seconds)) seconds = 0;
     queueSeek(seconds * 1000);
     syncSeekUiState();
+  }
+
+  // ---------------------------------------------------------------------------
+  // First-run tour
+  // ---------------------------------------------------------------------------
+
+  var TOUR_STEPS = [
+    {
+      tab: null,
+      target: null,
+      kicker: 'Welcome',
+      title: 'Welcome to Lilt',
+      text: 'Lilt puts the Spotify lyric you are hearing on your Discord status. Here is a quick tour — skip it any time and replay it later from Settings.',
+    },
+    {
+      tab: 'now',
+      target: '#now',
+      kicker: '1 of 4',
+      title: 'Now playing',
+      text: 'Your song, cover art and live lyric sit here. Use previous, play/pause and next, or drag the progress bar to seek in Spotify.',
+    },
+    {
+      tab: 'now',
+      target: '.tabs-bar',
+      kicker: '2 of 4',
+      title: 'Everything has a place',
+      text: 'Customize changes how your status looks, Statistics keeps local listening counts, Logs shows diagnostics and Settings controls the app and updates.',
+    },
+    {
+      tab: 'settings',
+      target: '#connections-form',
+      kicker: '3 of 4',
+      title: 'Connect Discord',
+      text: 'Paste your Discord Application ID here. Beside it are the desktop controls: Start with Windows, Discord presence, reconnects, Open in browser and Quit Lilt.',
+    },
+    {
+      tab: 'settings',
+      target: '#updates-panel',
+      kicker: '4 of 4',
+      title: 'Stay up to date',
+      text: 'Lilt checks GitHub Releases automatically. When a newer version is ready, download it and press Restart & update — your settings and statistics are kept.',
+    },
+    {
+      tab: null,
+      target: null,
+      kicker: 'All set',
+      title: 'Runs quietly in the tray',
+      text: 'Closing or minimizing Lilt hides it in the tray while your lyric keeps updating. Reopen it from the tray icon, and replay this tour any time in Settings.',
+    },
+  ];
+
+  function readTourSeen() {
+    try {
+      return window.localStorage.getItem(TOUR_KEY) === '1';
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function markTourSeen() {
+    try {
+      window.localStorage.setItem(TOUR_KEY, '1');
+    } catch (error) {
+      // Private/locked-down storage just means the tour can be replayed manually.
+    }
+  }
+
+  function maybeStartTour() {
+    if (tourActive || readTourSeen() || !state) return;
+    startTour();
+  }
+
+  function renderTourDots() {
+    if (!el.tourDots) return;
+    el.tourDots.textContent = '';
+    for (var i = 0; i < TOUR_STEPS.length; i++) {
+      var dot = document.createElement('span');
+      dot.className = 'tour-dot' + (i === tourIndex ? ' is-active' : '');
+      el.tourDots.appendChild(dot);
+    }
+  }
+
+  function tourTarget(step) {
+    if (!step || !step.target) return null;
+    return document.querySelector(step.target);
+  }
+
+  function positionTourCard() {
+    if (!tourActive || !el.tourCard) return;
+    var step = TOUR_STEPS[tourIndex];
+    var target = tourTarget(step);
+    var mobile = window.innerWidth <= 640;
+    el.tourCard.removeAttribute('style');
+    el.tour.classList.remove('has-spot');
+    el.tourSpotlight.hidden = true;
+    if (!target || mobile) return;
+
+    var rect = target.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return;
+    var pad = 7;
+    var spotLeft = Math.max(8, rect.left - pad);
+    var spotTop = Math.max(8, rect.top - pad);
+    var spotRight = Math.min(window.innerWidth - 8, rect.right + pad);
+    var spotBottom = Math.min(window.innerHeight - 8, rect.bottom + pad);
+    el.tourSpotlight.hidden = false;
+    el.tour.classList.add('has-spot');
+    el.tourSpotlight.style.left = Math.round(spotLeft) + 'px';
+    el.tourSpotlight.style.top = Math.round(spotTop) + 'px';
+    el.tourSpotlight.style.width = Math.max(0, Math.round(spotRight - spotLeft)) + 'px';
+    el.tourSpotlight.style.height = Math.max(0, Math.round(spotBottom - spotTop)) + 'px';
+
+    var margin = 14;
+    var gap = 16;
+    var cardWidth = Math.min(360, window.innerWidth - margin * 2);
+    el.tourCard.style.width = cardWidth + 'px';
+    var cardHeight = el.tourCard.offsetHeight || 190;
+    var below = window.innerHeight - spotBottom - gap - margin;
+    var above = spotTop - gap - margin;
+    var top;
+    if (below >= cardHeight) top = spotBottom + gap;
+    else if (above >= cardHeight) top = spotTop - gap - cardHeight;
+    else top = Math.max(margin, window.innerHeight - cardHeight - 18);
+    var left = Math.max(margin, Math.min(window.innerWidth - cardWidth - margin, rect.left + rect.width / 2 - cardWidth / 2));
+    el.tourCard.style.left = Math.round(left) + 'px';
+    el.tourCard.style.top = Math.round(top) + 'px';
+    el.tourCard.style.transform = 'none';
+  }
+
+  function scheduleTourPosition() {
+    if (!tourActive) return;
+    if (tourFrame) window.cancelAnimationFrame(tourFrame);
+    tourFrame = window.requestAnimationFrame(function () {
+      tourFrame = 0;
+      positionTourCard();
+    });
+  }
+
+  function renderTourStep() {
+    if (!tourActive) return;
+    var step = TOUR_STEPS[tourIndex];
+    if (!step) {
+      closeTour();
+      return;
+    }
+    el.tourKicker.textContent = step.kicker;
+    el.tourTitle.textContent = step.title;
+    el.tourText.textContent = step.text;
+    el.tourBack.hidden = tourIndex === 0;
+    el.tourNext.textContent = tourIndex === TOUR_STEPS.length - 1 ? 'Finish' : 'Next';
+    renderTourDots();
+
+    if (step.tab && tabNames.indexOf(step.tab) !== -1) {
+      var active = document.querySelector('.tab[aria-selected="true"]');
+      if (!active || active.dataset.tab !== step.tab) {
+        selectTab(step.tab, { scroll: false, updateHash: false });
+      }
+    }
+    var target = tourTarget(step);
+    if (target && window.innerWidth > 640) {
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } else {
+      window.scrollTo(0, 0);
+    }
+    window.clearTimeout(tourTimer);
+    tourTimer = window.setTimeout(positionTourCard, 80);
+    try {
+      el.tourCard.focus({ preventScroll: true });
+    } catch (error) {
+      el.tourCard.focus();
+    }
+  }
+
+  function startTour() {
+    if (!el.tour || tourActive) return;
+    tourActive = true;
+    tourIndex = 0;
+    var active = document.querySelector('.tab[aria-selected="true"]');
+    tourStartTab = active && active.dataset.tab ? active.dataset.tab : 'now';
+    el.tour.hidden = false;
+    el.tourCard.style.transform = '';
+    renderTourStep();
+    window.addEventListener('resize', scheduleTourPosition);
+    window.addEventListener('scroll', scheduleTourPosition, true);
+  }
+
+  function closeTour() {
+    if (!tourActive) return;
+    tourActive = false;
+    markTourSeen();
+    el.tour.hidden = true;
+    el.tour.classList.remove('has-spot');
+    el.tourSpotlight.hidden = true;
+    el.tourCard.removeAttribute('style');
+    window.clearTimeout(tourTimer);
+    if (tourFrame) {
+      window.cancelAnimationFrame(tourFrame);
+      tourFrame = 0;
+    }
+    window.removeEventListener('resize', scheduleTourPosition);
+    window.removeEventListener('scroll', scheduleTourPosition, true);
+    if (tabNames.indexOf(tourStartTab) !== -1) {
+      selectTab(tourStartTab);
+    }
+  }
+
+  function handleTourNext() {
+    if (!tourActive) return;
+    if (tourIndex >= TOUR_STEPS.length - 1) {
+      closeTour();
+      return;
+    }
+    tourIndex++;
+    renderTourStep();
+  }
+
+  function handleTourBack() {
+    if (!tourActive || tourIndex === 0) return;
+    tourIndex--;
+    renderTourStep();
+  }
+
+  function handleTourKeydown(event) {
+    if (!tourActive) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeTour();
+      return;
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      handleTourNext();
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      handleTourBack();
+      return;
+    }
+    if (event.key === 'Tab') {
+      var buttons = [];
+      var all = el.tourCard.querySelectorAll('button');
+      for (var i = 0; i < all.length; i++) {
+        if (!all[i].hidden && !all[i].disabled) buttons.push(all[i]);
+      }
+      if (buttons.length === 0) return;
+      var first = buttons[0];
+      var last = buttons[buttons.length - 1];
+      var current = document.activeElement;
+      if (event.shiftKey) {
+        if (current === first || current === el.tourCard) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (current === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2141,6 +2416,13 @@
   el.updateInstall.addEventListener('click', handleUpdateInstall);
   el.copyDiagnostics.addEventListener('click', handleCopyDiagnostics);
   el.copyDiagnosticsSettings.addEventListener('click', handleCopyDiagnostics);
+  el.replayTour.addEventListener('click', function () {
+    if (!tourActive) startTour();
+  });
+  el.tourNext.addEventListener('click', handleTourNext);
+  el.tourBack.addEventListener('click', handleTourBack);
+  el.tourSkip.addEventListener('click', closeTour);
+  document.addEventListener('keydown', handleTourKeydown);
 
   el.seekSlider.addEventListener('input', handleSeekInput);
   el.seekSlider.addEventListener('change', handleSeekChange);
@@ -2173,5 +2455,6 @@
   // First load, then poll gently. Polling pauses while the tab is hidden.
   poll();
   window.setInterval(poll, POLL_MS);
-  window.requestAnimationFrame(drawProgress);
+  drawProgress();
+  window.setInterval(drawProgress, 100);
 })();

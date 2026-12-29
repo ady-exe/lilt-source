@@ -80,6 +80,7 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.doesNotMatch(browser, /msSmartScreenProtection/, 'WebView2 keeps SmartScreen protection enabled');
   assert.doesNotMatch(browser, /--disable-features/, 'no security-related Chromium feature is disabled');
   assert.match(browser, /--disable-background-networking/);
+  assert.match(browser, /--single-process --disable-gpu/, 'the local dashboard runs in one browser process with software rendering to meet the visible-window memory target');
   assert.match(browser, /NewWindowRequested/);
   assert.match(browser, /NavigationStarting/);
 

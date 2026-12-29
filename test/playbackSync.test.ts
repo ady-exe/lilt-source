@@ -308,7 +308,7 @@ test('NativeMediaProcess sends commands to LiltMedia.exe and matches their repli
   const errors: Array<string | null> = [];
   native.start({ onSample: (sample) => samples.push(sample), onError: (message) => errors.push(message) });
   assert.equal(spawnCalls[0]?.command, 'C:/Lilt/LiltMedia.exe');
-  assert.deepEqual(spawnCalls[0]?.args, ['--poll', '120', '--parent', String(process.pid)]);
+  assert.deepEqual(spawnCalls[0]?.args, ['--poll', '200', '--parent', String(process.pid)]);
   const child = children[0];
   assert.ok(child);
 

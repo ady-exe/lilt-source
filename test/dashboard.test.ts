@@ -201,3 +201,46 @@ test('dashboard script wires playback controls, Settings, updates and diagnostic
   // The glider follows the active tab even when the mobile tab strip is scrolled.
   assert.match(js, /\(tabsContainer\.scrollLeft \|\| 0\)/);
 });
+
+test('first-run tour is skippable, remembered and replayable from Settings', () => {
+  assert.match(html, /<div class="tour" id="tour" hidden>/);
+  assert.match(html, /id="tour-spotlight"/);
+  assert.match(html, /id="tour-card"[^>]*role="dialog"[^>]*aria-modal="true"/);
+  assert.match(html, /id="tour-skip"/);
+  assert.match(html, /id="tour-back"/);
+  assert.match(html, /id="tour-next"/);
+  assert.match(html, /id="replay-tour"/);
+  // Tour steps cover the main parts of the app and switch tabs as needed.
+  for (const target of ["'#now'", "'.tabs-bar'", "'#connections-form'", "'#updates-panel'"]) {
+    assert.ok(js.includes(`target: ${target}`), `tour highlights ${target}`);
+  }
+  assert.match(js, /var TOUR_KEY = 'lilt\.tour\.v1'/);
+  assert.match(js, /localStorage\.setItem\(TOUR_KEY, '1'\)/);
+  assert.match(js, /function maybeStartTour\(\)/);
+  assert.match(js, /function startTour\(\)/);
+  assert.match(js, /function closeTour\(\)/);
+  assert.match(js, /function handleTourNext\(\)/);
+  assert.match(js, /function handleTourBack\(\)/);
+  assert.match(js, /function positionTourCard\(\)/);
+  assert.match(js, /function handleTourKeydown\(event\)/);
+  assert.match(js, /event\.key === 'Escape'/);
+  assert.match(js, /event\.key === 'ArrowRight'/);
+  assert.match(js, /maybeStartTour\(\)/);
+  assert.match(js, /window\.setTimeout\(function \(\) \{\s*maybeStartTour\(\);/);
+  assert.match(js, /el\.replayTour\.addEventListener\('click'/);
+  assert.match(js, /el\.tourSkip\.addEventListener\('click', closeTour\)/);
+  assert.match(js, /document\.addEventListener\('keydown', handleTourKeydown\)/);
+  assert.match(js, /if \(step\.tab && tabNames\.indexOf\(step\.tab\) !== -1\)/);
+  assert.match(css, /\.tour-spotlight\s*\{/);
+  assert.match(css, /\.tour\.has-spot \.tour-shade\s*\{[^}]*display:\s*none/);
+  assert.match(css, /@media \(max-width: 640px\)\s*\{[\s\S]*?\.tour-card/);
+  // The tour opens tabs without clobbering the address bar until it closes.
+  assert.match(js, /selectTab\(step\.tab, \{ scroll: false, updateHash: false \}\)/);
+  // Progress no longer runs a 60 fps animation loop; a 100 ms timer drives it.
+  assert.equal(js.includes('requestAnimationFrame(drawProgress)'), false);
+  assert.match(js, /window\.setInterval\(drawProgress, 100\)/);
+  // The heavy blur/backdrop layers were removed to keep the WebView renderer light.
+  assert.equal(css.includes('backdrop-filter'), false);
+  assert.equal(css.includes('.orb'), false);
+  assert.equal(html.includes('orb-one'), false);
+});

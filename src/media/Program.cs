@@ -24,7 +24,7 @@ namespace LiltMedia
         private static volatile bool inputClosed;
         private static volatile bool stopRequested;
         private static int lastManagerRefresh = Environment.TickCount;
-        private static int pollMs = 120;
+        private static int pollMs = 200;
         private static int parentPid;
         private static int pollsSinceCollect;
 
@@ -92,7 +92,7 @@ namespace LiltMedia
         private static void ReleaseWinRtGarbage()
         {
             pollsSinceCollect++;
-            if (pollsSinceCollect < 40) return;
+            if (pollsSinceCollect < 25) return;
             pollsSinceCollect = 0;
             GC.Collect();
             GC.WaitForPendingFinalizers();
