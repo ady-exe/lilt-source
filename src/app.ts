@@ -6,6 +6,7 @@ import {
   SHORTCUT_ACTIONS,
   STATUS_DISPLAY_VALUES,
   validateConfigPatch,
+  type AccentName,
   type AppConfig,
   type CardLayout,
   type ShortcutConfig,
@@ -171,6 +172,8 @@ export interface HostState {
   openOnPlay: boolean;
   miniPlayer: boolean;
   notifyTrackChange: boolean;
+  /** Accent name so the native mini-player and notification match Customize. */
+  accent: AccentName;
   shortcuts: ShortcutConfig;
   quitRequested: boolean;
   update: HostUpdateState;
@@ -609,6 +612,7 @@ export class LiltApp {
       openOnPlay: this.config.openOnPlay,
       miniPlayer: this.config.miniPlayer,
       notifyTrackChange: this.config.notifyTrackChange,
+      accent: this.config.accent,
       shortcuts: { ...this.config.shortcuts },
       quitRequested: this.hostQuitRequested,
       update: this.updates.getHostState(),

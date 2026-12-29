@@ -163,6 +163,19 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(widgets, /class MiniPlayerForm/);
   assert.match(widgets, /class TrackToast/);
   assert.match(widgets, /class HotkeyManager/);
+  // 2.4.1: the native widgets follow the Customize accent palette.
+  const appSource = readSource('src/app.ts');
+  assert.match(appSource, /accent: this\.config\.accent/);
+  assert.match(widgets, /snapshot\.Accent = MiniJson\.GetString\(body, "accent"\) \?\? "coral"/);
+  assert.match(widgets, /struct AccentPalette/);
+  for (const accent of ['violet', 'mint', 'amber', 'sky']) {
+    assert.ok(widgets.includes(`case "${accent}":`), `AccentPalette covers ${accent}`);
+  }
+  assert.match(widgets, /palette = AccentPalette\.For\(snapshot\.Accent\)/);
+  assert.match(app, /toast\.Present\(snapshot\.Title, snapshot\.Artist, url, cached, lift, snapshot\.Accent\)/);
+  assert.match(widgets, /private const float LogicalWidth = 376f/);
+  assert.match(widgets, /private const float LogicalHeight = 120f/);
+  assert.match(widgets, /public void Present\(string newTitle, string newArtist, string url, Image cached, int lift, string accent\)/);
   assert.match(widgets, /RegisterHotKey\(/);
   assert.match(widgets, /UnregisterHotKey\(/);
   assert.match(widgets, /ModControl \| ModAlt/);

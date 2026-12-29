@@ -221,6 +221,7 @@ test('Settings, playback controls, host state and the in-app updater work throug
   assert.equal(host.controls.playPause, true);
   assert.equal(host.miniPlayer, false);
   assert.equal(host.notifyTrackChange, false);
+  assert.equal(host.accent, 'coral');
   assert.deepEqual(host.shortcuts, { playPause: '', next: '', previous: '', toggleWindow: '', togglePresence: '' });
 
   response = await post(base, '/api/config', {
@@ -235,6 +236,7 @@ test('Settings, playback controls, host state and the in-app updater work throug
   let configuredHost = await getHost();
   assert.equal(configuredHost.miniPlayer, true);
   assert.equal(configuredHost.notifyTrackChange, true);
+  assert.equal(configuredHost.accent, 'sky', 'the native widgets follow the Customize accent');
   const configured = (await getState()).config;
   assert.equal(configured.accent, 'sky');
   assert.equal(configured.density, 'compact');

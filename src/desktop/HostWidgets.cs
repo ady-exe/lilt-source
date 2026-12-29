@@ -30,6 +30,7 @@ namespace LiltDesktop
         public bool OpenOnPlay;
         public bool MiniPlayer;
         public bool NotifyTrackChange;
+        public string Accent = "coral";
         public string ShortcutPlayPause = "";
         public string ShortcutNext = "";
         public string ShortcutPrevious = "";
@@ -50,6 +51,7 @@ namespace LiltDesktop
             snapshot.OpenOnPlay = MiniJson.GetBool(body, "openOnPlay", false);
             snapshot.MiniPlayer = MiniJson.GetBool(body, "miniPlayer", false);
             snapshot.NotifyTrackChange = MiniJson.GetBool(body, "notifyTrackChange", false);
+            snapshot.Accent = MiniJson.GetString(body, "accent") ?? "coral";
 
             string controls = MiniJson.GetObject(body, "controls") ?? "";
             snapshot.CanPlayPause = MiniJson.GetBool(controls, "playPause", false);
@@ -68,6 +70,44 @@ namespace LiltDesktop
         public string ShortcutKey()
         {
             return ShortcutPlayPause + "|" + ShortcutNext + "|" + ShortcutPrevious + "|" + ShortcutToggleWindow + "|" + ShortcutTogglePresence;
+        }
+    }
+
+    /// <summary>
+    /// The accent colours from Customize -> Appearance, mirroring the CSS
+    /// variables in dashboard.css so the native widgets match the dashboard.
+    /// </summary>
+    internal struct AccentPalette
+    {
+        public Color Accent;
+        public Color Soft;
+        public Color Second;
+
+        public static AccentPalette For(string name)
+        {
+            switch ((name ?? "").Trim().ToLowerInvariant())
+            {
+                case "violet": return Make(0xa7, 0x8b, 0xfa, 0xc4, 0xb5, 0xfd, 0xff, 0x8f, 0xa3);
+                case "mint": return Make(0x5e, 0xea, 0xd4, 0xa7, 0xf3, 0xe0, 0x7d, 0xd3, 0xfc);
+                case "amber": return Make(0xf6, 0xc1, 0x77, 0xfd, 0xe3, 0xa7, 0xfb, 0x92, 0x3c);
+                case "sky": return Make(0x7d, 0xd3, 0xfc, 0xba, 0xe6, 0xfd, 0x81, 0x8c, 0xf8);
+                default: return Make(0xff, 0x7a, 0x8a, 0xff, 0xb3, 0x8a, 0xa7, 0x8b, 0xfa);
+            }
+        }
+
+        private static AccentPalette Make(int ar, int ag, int ab, int sr, int sg, int sb, int tr, int tg, int tb)
+        {
+            AccentPalette palette;
+            palette.Accent = Color.FromArgb(ar, ag, ab);
+            palette.Soft = Color.FromArgb(sr, sg, sb);
+            palette.Second = Color.FromArgb(tr, tg, tb);
+            return palette;
+        }
+
+        public static Color WithAlpha(Color color, int alpha)
+        {
+            int a = Math.Max(0, Math.Min(255, alpha));
+            return Color.FromArgb(a, color.R, color.G, color.B);
         }
     }
 
@@ -96,6 +136,21 @@ namespace LiltDesktop
         {
             using (GraphicsPath path = RoundRect(rect, radius))
             using (Pen pen = new Pen(color, width)) g.DrawPath(pen, path);
+        }
+
+        /// <summary>Three-stop gradient that mirrors the dashboard's accent gradient.</summary>
+        public static LinearGradientBrush ThreeStop(RectangleF rect, Color start, Color middle, Color end, float angle)
+        {
+            LinearGradientBrush brush = new LinearGradientBrush(rect, start, end, angle);
+            try
+            {
+                ColorBlend blend = new ColorBlend(3);
+                blend.Colors = new Color[] { start, middle, end };
+                blend.Positions = new float[] { 0f, 0.55f, 1f };
+                brush.InterpolationColors = blend;
+            }
+            catch { }
+            return brush;
         }
 
         /// <summary>Draw cover art cropped to fill a rounded rectangle, with a music-note fallback.</summary>
@@ -178,45 +233,55 @@ namespace LiltDesktop
                 float h = box.Height;
                 if (kind == 0 || kind == 3)
                 {
-                    // triangle + bar
-                    float triW = w * 0.36f;
-                    float triH = h * 0.44f;
-                    PointF[] tri;
-                    float barX;
+                    // A triangle and a bar, centred together inside the box.
+                    float barW = w * 0.17f;
+                    float gap = w * 0.10f;
+                    float triW = w - barW - gap - w * 0.04f;
+                    float triH = h * 0.62f;
                     if (kind == 0)
                     {
-                        tri = new PointF[] {
-                            new PointF(cx - triW * 0.95f, cy),
-                            new PointF(cx + triW * 0.15f, cy - triH / 2f),
-                            new PointF(cx + triW * 0.15f, cy + triH / 2f) };
-                        barX = cx - triW * 0.72f - w * 0.1f;
+                        float left = cx - w * 0.48f;
+                        g.FillRectangle(brush, left, cy - triH / 2f, barW, triH);
+                        float triLeft = left + barW + gap;
+                        PointF[] tri = new PointF[]
+                        {
+                            new PointF(triLeft, cy),
+                            new PointF(triLeft + triW, cy - triH / 2f),
+                            new PointF(triLeft + triW, cy + triH / 2f)
+                        };
+                        g.FillPolygon(brush, tri);
                     }
                     else
                     {
-                        tri = new PointF[] {
-                            new PointF(cx + triW * 0.95f, cy),
-                            new PointF(cx - triW * 0.15f, cy - triH / 2f),
-                            new PointF(cx - triW * 0.15f, cy + triH / 2f) };
-                        barX = cx + triW * 0.72f - w * 0.02f;
+                        float right = cx + w * 0.48f;
+                        g.FillRectangle(brush, right - barW, cy - triH / 2f, barW, triH);
+                        float triRight = right - barW - gap;
+                        PointF[] tri = new PointF[]
+                        {
+                            new PointF(triRight, cy),
+                            new PointF(triRight - triW, cy - triH / 2f),
+                            new PointF(triRight - triW, cy + triH / 2f)
+                        };
+                        g.FillPolygon(brush, tri);
                     }
-                    g.FillPolygon(brush, tri);
-                    g.FillRectangle(brush, barX, cy - triH / 2f, w * 0.11f, triH);
                 }
                 else if (kind == 1)
                 {
-                    float triW = w * 0.40f;
-                    float triH = h * 0.46f;
-                    PointF[] tri = new PointF[] {
-                        new PointF(cx - triW * 0.42f, cy - triH / 2f),
-                        new PointF(cx - triW * 0.42f, cy + triH / 2f),
-                        new PointF(cx + triW * 0.62f, cy) };
+                    float triW = w * 0.60f;
+                    float triH = h * 0.68f;
+                    PointF[] tri = new PointF[]
+                    {
+                        new PointF(cx - triW * 0.34f, cy - triH / 2f),
+                        new PointF(cx - triW * 0.34f, cy + triH / 2f),
+                        new PointF(cx + triW * 0.66f, cy)
+                    };
                     g.FillPolygon(brush, tri);
                 }
                 else
                 {
-                    float barW = w * 0.14f;
-                    float barH = h * 0.44f;
-                    float gap = w * 0.08f;
+                    float barW = w * 0.21f;
+                    float barH = h * 0.68f;
+                    float gap = w * 0.16f;
                     g.FillRectangle(brush, cx - gap / 2f - barW, cy - barH / 2f, barW, barH);
                     g.FillRectangle(brush, cx + gap / 2f, cy - barH / 2f, barW, barH);
                 }
@@ -432,14 +497,21 @@ namespace LiltDesktop
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-        private const float LogicalWidth = 328f;
-        private const float LogicalHeight = 104f;
-        private const float LogicalRadius = 18f;
+        private const float LogicalWidth = 376f;
+        private const float LogicalHeight = 120f;
+        private const float LogicalRadius = 22f;
+        private const float ArtX = 14f;
+        private const float ArtY = 12f;
+        private const float ArtSize = 96f;
+        private const float TextX = 124f;
+        private const float RightEdge = 362f;
+
         private readonly Action<string> onCommand;
         private readonly Action onOpen;
         private readonly Action onDismiss;
         private readonly System.Windows.Forms.Timer progressTimer;
         private float scale = 1f;
+        private AccentPalette palette = AccentPalette.For("coral");
 
         private string title = "";
         private string artist = "";
@@ -473,7 +545,7 @@ namespace LiltDesktop
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(13, 16, 30);
+            BackColor = Color.FromArgb(12, 15, 28);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             AccessibleName = "Lilt mini-player";
@@ -536,70 +608,90 @@ namespace LiltDesktop
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            RectangleF full = new RectangleF(0, 0, LogicalWidth * s, LogicalHeight * s);
-            using (LinearGradientBrush background = new LinearGradientBrush(new RectangleF(0, 0, full.Width, full.Height + 1f), Color.FromArgb(24, 28, 50), Color.FromArgb(11, 14, 27), 90f))
+            Color accent = palette.Accent;
+            Color soft = palette.Soft;
+            Color second = palette.Second;
+            RectangleF full = new RectangleF(0f, 0f, LogicalWidth * s, LogicalHeight * s);
+
+            // Dark base, then a diagonal wash in the chosen accent and a faint
+            // second-accent glow, so the window follows Customize -> Appearance.
+            using (LinearGradientBrush background = new LinearGradientBrush(new RectangleF(0f, 0f, full.Width, full.Height + 1f), Color.FromArgb(23, 27, 48), Color.FromArgb(11, 14, 27), 90f))
             {
                 g.FillRectangle(background, full);
             }
-            // soft top-left tint
-            using (LinearGradientBrush tint = new LinearGradientBrush(new RectangleF(0, 0, full.Width, full.Height), Color.FromArgb(34, 255, 160, 130), Color.FromArgb(0, 255, 160, 130), 0f))
+            using (LinearGradientBrush wash = new LinearGradientBrush(new RectangleF(0f, 0f, full.Width, full.Height), AccentPalette.WithAlpha(accent, 72), AccentPalette.WithAlpha(soft, 0), 28f))
             {
-                g.FillRectangle(tint, full);
+                g.FillRectangle(wash, full);
             }
-            WidgetDraw.StrokeRound(g, new RectangleF(0.5f, 0.5f, full.Width - 1f, full.Height - 1f), LogicalRadius * s, Color.FromArgb(30, 255, 255, 255), 1f);
+            using (LinearGradientBrush glow = new LinearGradientBrush(new RectangleF(0f, full.Height * 0.35f, full.Width, full.Height * 0.65f + 1f), AccentPalette.WithAlpha(second, 0), AccentPalette.WithAlpha(second, 26), 90f))
+            {
+                g.FillRectangle(glow, new RectangleF(0f, full.Height * 0.35f, full.Width, full.Height * 0.65f));
+            }
+            WidgetDraw.StrokeRound(g, new RectangleF(0.5f, 0.5f, full.Width - 1f, full.Height - 1f), LogicalRadius * s, Color.FromArgb(38, 255, 255, 255), 1f);
 
-            RectangleF artRect = new RectangleF(12f * s, 12f * s, 80f * s, 80f * s);
-            WidgetDraw.DrawCover(g, artwork, artRect, 14f * s, !playing);
+            // Cover art with a soft drop shadow.
+            RectangleF artRect = new RectangleF(ArtX * s, ArtY * s, ArtSize * s, ArtSize * s);
+            using (SolidBrush shadow = new SolidBrush(Color.FromArgb(64, 0, 0, 0)))
+            {
+                WidgetDraw.FillRound(g, new RectangleF(artRect.X, artRect.Y + 3f * s, artRect.Width, artRect.Height), 16f * s, shadow);
+            }
+            WidgetDraw.DrawCover(g, artwork, artRect, 16f * s, !playing);
+
+            float textLeft = TextX * s;
+            float textWidth = (RightEdge - TextX) * s;
 
             using (Font eyebrowFont = new Font("Segoe UI", 9.5f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (Font timeFont = new Font("Segoe UI", 10f * s, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (Font titleFont = new Font("Segoe UI", 15.5f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (Font artistFont = new Font("Segoe UI", 12f * s, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (Font timeFont = new Font("Segoe UI", 11.5f * s, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (Font titleFont = new Font("Segoe UI", 17f * s, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (Font artistFont = new Font("Segoe UI", 12.5f * s, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                Color accent = Color.FromArgb(255, 179, 138);
-                WidgetDraw.DrawLabel(g, playing ? "NOW PLAYING" : "LILT", eyebrowFont, new Rectangle((int)(104 * s), (int)(9 * s), (int)(150 * s), (int)(14 * s)), playing ? accent : Color.FromArgb(140, 150, 170), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                // Eyebrow with a small accent dot.
+                using (SolidBrush dotBrush = new SolidBrush(playing ? accent : Color.FromArgb(92, 98, 122)))
+                {
+                    g.FillEllipse(dotBrush, textLeft, 15.2f * s, 6f * s, 6f * s);
+                }
+                WidgetDraw.DrawLabel(g, playing ? "NOW PLAYING" : "LILT", eyebrowFont, new Rectangle((int)(textLeft + 12f * s), (int)(8f * s), (int)(textWidth - 12f * s), (int)(18f * s)), playing ? soft : Color.FromArgb(140, 150, 170), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
 
-                string timeText;
-                if (durationMs > 0) timeText = WidgetDraw.FormatTime(CurrentPositionMs()) + " / " + WidgetDraw.FormatTime(durationMs);
-                else timeText = "";
-                WidgetDraw.DrawLabel(g, timeText, timeFont, new Rectangle((int)(205 * s), (int)(9 * s), (int)(88 * s), (int)(14 * s)), Color.FromArgb(150, 157, 180), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-
-                string shownTitle = playing && title.Length > 0 ? title : "Nothing playing";
-                string shownArtist = playing && artist.Length > 0 ? artist : "Start a song in Spotify";
-                WidgetDraw.DrawLabel(g, shownTitle, titleFont, new Rectangle((int)(104 * s), (int)(25 * s), (int)(214 * s), (int)(22 * s)), playing ? Color.FromArgb(247, 242, 234) : Color.FromArgb(170, 176, 195), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                WidgetDraw.DrawLabel(g, shownArtist, artistFont, new Rectangle((int)(104 * s), (int)(47 * s), (int)(202 * s), (int)(17 * s)), Color.FromArgb(169, 174, 196), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-
-                // close button
-                RectangleF closeRect = new RectangleF(292f * s, 5f * s, 28f * s, 22f * s);
+                // Close button.
                 if (hover == 3)
                 {
-                    using (SolidBrush hoverBrush = new SolidBrush(Color.FromArgb(30, 255, 255, 255))) WidgetDraw.FillRound(g, closeRect, 8f * s, hoverBrush);
+                    using (SolidBrush hoverBrush = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
+                    {
+                        WidgetDraw.FillRound(g, new RectangleF(338f * s, 7f * s, 24f * s, 22f * s), 8f * s, hoverBrush);
+                    }
                 }
-                using (Pen closePen = new Pen(hover == 3 ? Color.FromArgb(255, 240, 236) : Color.FromArgb(130, 140, 165), 1.5f * s))
+                using (Pen closePen = new Pen(hover == 3 ? Color.FromArgb(255, 246, 242) : Color.FromArgb(142, 150, 174), 1.5f * s))
                 {
-                    float cx = closeRect.X + closeRect.Width / 2f;
-                    float cy = closeRect.Y + closeRect.Height / 2f;
+                    float cx = 350f * s;
+                    float cy = 18f * s;
                     float r = 4.2f * s;
                     g.DrawLine(closePen, cx - r, cy - r, cx + r, cy + r);
                     g.DrawLine(closePen, cx + r, cy - r, cx - r, cy + r);
                 }
 
-                // transport controls
-                float controlY = 64f * s;
-                // previous
-                RectangleF prevRect = new RectangleF(103f * s, controlY + 3f * s, 28f * s, 28f * s);
-                DrawControlButton(g, prevRect, canPrevious && playing, 0, hover == 0, false, accent);
-                // play / pause
-                RectangleF playRect = new RectangleF(133f * s, controlY - 1f * s, 36f * s, 36f * s);
-                DrawControlButton(g, playRect, canPlayPause && playing, isPlaying ? 2 : 1, hover == 1, true, accent);
-                // next
-                RectangleF nextRect = new RectangleF(171f * s, controlY + 3f * s, 28f * s, 28f * s);
-                DrawControlButton(g, nextRect, canNext && playing, 3, hover == 2, false, accent);
+                string shownTitle = playing && title.Length > 0 ? title : "Nothing playing";
+                string shownArtist = playing && artist.Length > 0 ? artist : "Start a song in Spotify";
+                WidgetDraw.DrawLabel(g, shownTitle, titleFont, new Rectangle((int)textLeft, (int)(25f * s), (int)textWidth, (int)(26f * s)), playing ? Color.FromArgb(248, 243, 236) : Color.FromArgb(170, 176, 195), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                WidgetDraw.DrawLabel(g, shownArtist, artistFont, new Rectangle((int)textLeft, (int)(51f * s), (int)textWidth, (int)(18f * s)), Color.FromArgb(169, 175, 198), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+
+                // Transport controls, left aligned under the text.
+                RectangleF prevRect = new RectangleF(122f * s, 72f * s, 28f * s, 28f * s);
+                DrawControlButton(g, prevRect, canPrevious && playing, 0, hover == 0, false, 0.5f);
+                RectangleF playRect = new RectangleF(155f * s, 65f * s, 40f * s, 40f * s);
+                DrawControlButton(g, playRect, canPlayPause && playing, isPlaying ? 2 : 1, hover == 1, true, 0.46f);
+                RectangleF nextRect = new RectangleF(200f * s, 72f * s, 28f * s, 28f * s);
+                DrawControlButton(g, nextRect, canNext && playing, 3, hover == 2, false, 0.5f);
+
+                // Elapsed / total time at the right of the controls.
+                string timeText = durationMs > 0
+                    ? WidgetDraw.FormatTime(CurrentPositionMs()) + " / " + WidgetDraw.FormatTime(durationMs)
+                    : "";
+                WidgetDraw.DrawLabel(g, timeText, timeFont, new Rectangle((int)(236f * s), (int)(73f * s), (int)((RightEdge - 236f) * s), (int)(26f * s)), Color.FromArgb(156, 163, 186), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
 
-            // progress line
-            RectangleF track = new RectangleF(12f * s, 96f * s, 304f * s, 4f * s);
-            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+            // Progress line under the text column.
+            RectangleF track = new RectangleF(textLeft, 110f * s, textWidth, 4f * s);
+            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
             {
                 WidgetDraw.FillRound(g, track, 2f * s, trackBrush);
             }
@@ -610,7 +702,7 @@ namespace LiltDesktop
                 if (ratio > 0.001f)
                 {
                     RectangleF fill = new RectangleF(track.X, track.Y, Math.Max(4f * s, track.Width * ratio), track.Height);
-                    using (LinearGradientBrush fillBrush = new LinearGradientBrush(new RectangleF(track.X, track.Y, Math.Max(1f, track.Width), Math.Max(1f, track.Height)), Color.FromArgb(255, 179, 138), Color.FromArgb(255, 122, 138), 0f))
+                    using (LinearGradientBrush fillBrush = WidgetDraw.ThreeStop(new RectangleF(track.X, track.Y, Math.Max(1f, track.Width), Math.Max(1f, track.Height)), soft, accent, second, 0f))
                     {
                         WidgetDraw.FillRound(g, fill, 2f * s, fillBrush);
                     }
@@ -618,37 +710,39 @@ namespace LiltDesktop
             }
         }
 
-        private void DrawControlButton(Graphics g, RectangleF rect, bool enabled, int iconKind, bool hovered, bool primary, Color accent)
+        private void DrawControlButton(Graphics g, RectangleF rect, bool enabled, int iconKind, bool hovered, bool primary, float iconScale)
         {
             if (primary)
             {
                 if (enabled)
                 {
-                    RectangleF circle = hovered ? Inflate(rect, 1f * scale) : rect;
-                    using (LinearGradientBrush brush = new LinearGradientBrush(new RectangleF(rect.X, rect.Y, rect.Width, rect.Height + 1f), Color.FromArgb(255, 192, 150), Color.FromArgb(255, 122, 138), 90f))
+                    RectangleF circle = hovered ? Inflate(rect, 1.2f * scale) : rect;
+                    using (LinearGradientBrush brush = WidgetDraw.ThreeStop(new RectangleF(circle.X, circle.Y, circle.Width, circle.Height), palette.Soft, palette.Accent, palette.Second, 45f))
                     {
                         g.FillEllipse(brush, circle);
                     }
                 }
                 else
                 {
-                    using (SolidBrush brush = new SolidBrush(Color.FromArgb(36, 255, 255, 255))) g.FillEllipse(brush, rect);
+                    using (SolidBrush brush = new SolidBrush(Color.FromArgb(38, 255, 255, 255))) g.FillEllipse(brush, rect);
                 }
-                Color ink = enabled ? Color.FromArgb(27, 16, 38) : Color.FromArgb(105, 110, 135);
-                RectangleF icon = new RectangleF(rect.X + rect.Width * 0.28f, rect.Y + rect.Height * 0.27f, rect.Width * 0.46f, rect.Height * 0.46f);
+                Color ink = enabled ? Color.FromArgb(25, 15, 36) : Color.FromArgb(106, 112, 138);
+                float box = rect.Width * iconScale;
+                RectangleF icon = new RectangleF(rect.X + (rect.Width - box) / 2f, rect.Y + (rect.Height - box) / 2f, box, box);
                 WidgetDraw.DrawMediaIcon(g, icon, iconKind, ink);
                 return;
             }
             if (hovered && enabled)
             {
-                using (SolidBrush brush = new SolidBrush(Color.FromArgb(26, 255, 255, 255)))
+                using (SolidBrush brush = new SolidBrush(Color.FromArgb(24, 255, 255, 255)))
                 {
                     g.FillEllipse(brush, rect);
                 }
             }
-            Color glyph = enabled ? (hovered ? Color.FromArgb(255, 246, 240) : Color.FromArgb(214, 219, 236)) : Color.FromArgb(84, 90, 114);
-            RectangleF glyphBox = new RectangleF(rect.X + rect.Width * 0.24f, rect.Y + rect.Height * 0.24f, rect.Width * 0.52f, rect.Height * 0.52f);
-            WidgetDraw.DrawMediaIcon(g, glyphBox, iconKind, glyph);
+            Color glyph = enabled ? (hovered ? Color.FromArgb(255, 248, 243) : Color.FromArgb(216, 221, 238)) : Color.FromArgb(82, 88, 112);
+            float iconBox = rect.Width * iconScale;
+            RectangleF glyphRect = new RectangleF(rect.X + (rect.Width - iconBox) / 2f, rect.Y + (rect.Height - iconBox) / 2f, iconBox, iconBox);
+            WidgetDraw.DrawMediaIcon(g, glyphRect, iconKind, glyph);
         }
 
         private static RectangleF Inflate(RectangleF rect, float amount)
@@ -667,6 +761,7 @@ namespace LiltDesktop
             canPrevious = snapshot.CanPrevious;
             basePositionMs = snapshot.PositionMs;
             durationMs = snapshot.DurationMs;
+            palette = AccentPalette.For(snapshot.Accent);
             anchorTick = Environment.TickCount;
             if (Visible && isPlaying)
             {
@@ -713,10 +808,10 @@ namespace LiltDesktop
         {
             float lx = clientPoint.X / scale;
             float ly = clientPoint.Y / scale;
-            if (new RectangleF(288f, 2f, 38f, 28f).Contains(lx, ly)) return 3;
-            if (new RectangleF(99f, 60f, 34f, 38f).Contains(lx, ly)) return 0;
-            if (new RectangleF(129f, 56f, 44f, 44f).Contains(lx, ly)) return 1;
-            if (new RectangleF(167f, 60f, 34f, 38f).Contains(lx, ly)) return 2;
+            if (new RectangleF(334f, 4f, 32f, 26f).Contains(lx, ly)) return 3;
+            if (new RectangleF(117f, 66f, 33f, 38f).Contains(lx, ly)) return 0;
+            if (new RectangleF(151f, 61f, 48f, 46f).Contains(lx, ly)) return 1;
+            if (new RectangleF(200f, 66f, 34f, 38f).Contains(lx, ly)) return 2;
             return -1;
         }
 
@@ -823,6 +918,9 @@ namespace LiltDesktop
 
         public void PlaceBottomRight()
         {
+            // Create the handle first so OnHandleCreated has applied DPI scaling
+            // and the final 376x120 client size before we measure the window.
+            if (!IsHandleCreated) { IntPtr handle = Handle; }
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             int margin = (int)Math.Round(18 * scale);
             int x = area.Right - Width - margin;
@@ -832,6 +930,8 @@ namespace LiltDesktop
             {
                 x = bounds.Right - Width - margin;
                 y = bounds.Bottom - Height - margin;
+                x = Math.Max(bounds.Left, x);
+                y = Math.Max(bounds.Top, y);
             }
             Location = new Point(x, y);
         }
@@ -880,6 +980,7 @@ namespace LiltDesktop
         private readonly Action onOpen;
         private readonly System.Windows.Forms.Timer closeTimer;
         private float scale = 1f;
+        private AccentPalette palette = AccentPalette.For("coral");
         private string title = "";
         private string artist = "";
         private string artworkUrl = "";
@@ -974,15 +1075,18 @@ namespace LiltDesktop
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             RectangleF full = new RectangleF(0, 0, LogicalWidth * s, LogicalHeight * s);
-            using (LinearGradientBrush background = new LinearGradientBrush(new RectangleF(0, 0, full.Width, full.Height + 1f), Color.FromArgb(26, 30, 54), Color.FromArgb(12, 15, 28), 90f))
+            Color accent = palette.Accent;
+            Color soft = palette.Soft;
+            Color second = palette.Second;
+            using (LinearGradientBrush background = new LinearGradientBrush(new RectangleF(0, 0, full.Width, full.Height + 1f), Color.FromArgb(25, 29, 52), Color.FromArgb(12, 15, 28), 90f))
             {
                 g.FillRectangle(background, full);
             }
-            using (LinearGradientBrush tint = new LinearGradientBrush(new RectangleF(0, 0, full.Width, full.Height), Color.FromArgb(30, 255, 160, 130), Color.FromArgb(0, 255, 160, 130), 0f))
+            using (LinearGradientBrush tint = new LinearGradientBrush(new RectangleF(0, 0, full.Width, full.Height), AccentPalette.WithAlpha(accent, 66), AccentPalette.WithAlpha(soft, 0), 26f))
             {
                 g.FillRectangle(tint, full);
             }
-            WidgetDraw.StrokeRound(g, new RectangleF(0.5f, 0.5f, full.Width - 1f, full.Height - 1f), LogicalRadius * s, Color.FromArgb(34, 255, 255, 255), 1f);
+            WidgetDraw.StrokeRound(g, new RectangleF(0.5f, 0.5f, full.Width - 1f, full.Height - 1f), LogicalRadius * s, Color.FromArgb(36, 255, 255, 255), 1f);
 
             RectangleF artRect = new RectangleF(12f * s, 13f * s, 60f * s, 60f * s);
             WidgetDraw.DrawCover(g, artwork, artRect, 11f * s, false);
@@ -991,24 +1095,29 @@ namespace LiltDesktop
             using (Font titleFont = new Font("Segoe UI", 14.5f * s, FontStyle.Bold, GraphicsUnit.Pixel))
             using (Font artistFont = new Font("Segoe UI", 12f * s, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                WidgetDraw.DrawLabel(g, "NOW PLAYING", eyebrowFont, new Rectangle((int)(86 * s), (int)(10 * s), (int)(236 * s), (int)(14 * s)), Color.FromArgb(255, 179, 138), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                WidgetDraw.DrawLabel(g, title, titleFont, new Rectangle((int)(86 * s), (int)(26 * s), (int)(238 * s), (int)(22 * s)), Color.FromArgb(247, 242, 234), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                WidgetDraw.DrawLabel(g, artist, artistFont, new Rectangle((int)(86 * s), (int)(48 * s), (int)(236 * s), (int)(18 * s)), Color.FromArgb(169, 174, 196), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                using (SolidBrush dotBrush = new SolidBrush(accent))
+                {
+                    g.FillEllipse(dotBrush, 86f * s, 14.4f * s, 5f * s, 5f * s);
+                }
+                WidgetDraw.DrawLabel(g, "NOW PLAYING", eyebrowFont, new Rectangle((int)(96 * s), (int)(9 * s), (int)(226 * s), (int)(15 * s)), soft, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                WidgetDraw.DrawLabel(g, title, titleFont, new Rectangle((int)(86 * s), (int)(26 * s), (int)(238 * s), (int)(23 * s)), Color.FromArgb(248, 243, 236), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                WidgetDraw.DrawLabel(g, artist, artistFont, new Rectangle((int)(86 * s), (int)(49 * s), (int)(236 * s), (int)(18 * s)), Color.FromArgb(169, 175, 198), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             }
 
             // accent line along the bottom edge
-            using (LinearGradientBrush lineBrush = new LinearGradientBrush(new RectangleF(0, 0, full.Width, 6f), Color.FromArgb(255, 179, 138), Color.FromArgb(167, 139, 250), 0f))
+            using (LinearGradientBrush lineBrush = WidgetDraw.ThreeStop(new RectangleF(0f, 0f, full.Width, 6f * s), soft, accent, second, 0f))
             {
                 g.FillRectangle(lineBrush, 14f * s, (LogicalHeight - 4f) * s, full.Width - 28f * s, 2f * s);
             }
         }
 
-        public void Present(string newTitle, string newArtist, string url, Image cached, int lift)
+        public void Present(string newTitle, string newArtist, string url, Image cached, int lift, string accent)
         {
             title = newTitle ?? "";
             artist = newArtist ?? "";
             artworkUrl = url ?? "";
             artwork = cached;
+            palette = AccentPalette.For(accent);
             Lift = lift;
             closeTimer.Stop();
             closeTimer.Start();

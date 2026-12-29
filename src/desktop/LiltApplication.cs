@@ -710,7 +710,7 @@ namespace LiltDesktop
             Bitmap cached = CachedArtwork(url);
             int lift = (miniPlayer != null && miniPlayer.Visible) ? miniPlayer.Height : 0;
             if (toast.Visible) toast.Hide();
-            toast.Present(snapshot.Title, snapshot.Artist, url, cached, lift);
+            toast.Present(snapshot.Title, snapshot.Artist, url, cached, lift, snapshot.Accent);
             HostLog.Write("Track notification: " + snapshot.Title + " - " + snapshot.Artist);
             if (!string.IsNullOrEmpty(url) && cached == null) RequestArtwork(url);
         }
