@@ -48,7 +48,7 @@ async function stampVersion(exePath, description, iconPath) {
       CompanyName: 'ady-exe',
       FileDescription: `Lilt ${version} - ${description}`,
       InternalName: 'Lilt',
-      LegalCopyright: 'Copyright (c) 2026 ady. All rights reserved.',
+      LegalCopyright: 'Copyright (c) 2026 ady. MIT License.',
       OriginalFilename: 'Lilt.exe',
       ProductName: 'Lilt',
     },

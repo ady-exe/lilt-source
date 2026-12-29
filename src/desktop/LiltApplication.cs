@@ -691,7 +691,7 @@ namespace LiltDesktop
                 string url = snapshot.ArtworkUrl ?? "";
                 if (!string.Equals(miniPlayer.ArtworkUrl, url, StringComparison.Ordinal))
                 {
-                    Bitmap cached = CachedArtwork(url);
+                    Bitmap cached = TakeCachedArtwork(url);
                     miniPlayer.SetArtworkUrl(url, cached);
                     if (!string.IsNullOrEmpty(url) && cached == null) RequestArtwork(url);
                 }
@@ -712,7 +712,7 @@ namespace LiltDesktop
                 toast = new TrackToast(delegate { ShowMainWindow(null); });
             }
             string url = snapshot.ArtworkUrl ?? "";
-            Bitmap cached = CachedArtwork(url);
+            Bitmap cached = TakeCachedArtwork(url);
             int lift = (miniPlayer != null && miniPlayer.Visible) ? miniPlayer.Height : 0;
             if (toast.Visible) toast.Hide();
             toast.Present(snapshot.Title, snapshot.Artist, url, cached, lift, snapshot.Accent);
@@ -729,9 +729,10 @@ namespace LiltDesktop
             artworkLoader = new ArtworkLoader(dispatcher);
         }
 
-        private Bitmap CachedArtwork(string url)
+        /// <summary>Returns an owned copy of cached artwork, or null. The caller disposes it.</summary>
+        private Bitmap TakeCachedArtwork(string url)
         {
-            return artworkLoader == null ? null : artworkLoader.Cached(url);
+            return artworkLoader == null ? null : artworkLoader.TakeCachedCopy(url);
         }
 
         private void RequestArtwork(string url)
@@ -739,15 +740,26 @@ namespace LiltDesktop
             EnsureArtworkLoader();
             artworkLoader.Request(url, delegate(Bitmap bitmap)
             {
-                if (bitmap == null || exiting) return;
-                if (miniPlayer != null && miniPlayer.Visible && miniPlayer.ArtworkUrl == url)
+                if (exiting)
                 {
-                    miniPlayer.SetArtwork(url, bitmap);
+                    if (bitmap != null) { try { bitmap.Dispose(); } catch { } }
+                    return;
+                }
+                if (miniPlayer != null && miniPlayer.Visible && miniPlayer.ArtworkUrl == url && bitmap != null)
+                {
+                    // The widget takes ownership when it still wants this URL.
+                    if (miniPlayer.SetArtwork(url, bitmap)) bitmap = null;
                 }
                 if (toast != null && toast.Visible && toast.ArtworkUrl == url)
                 {
-                    toast.SetArtwork(url, bitmap);
+                    Bitmap forToast = bitmap ?? TakeCachedArtwork(url);
+                    if (forToast != null)
+                    {
+                        if (toast.SetArtwork(url, forToast)) bitmap = null;
+                        else if (!ReferenceEquals(forToast, bitmap)) forToast.Dispose();
+                    }
                 }
+                if (bitmap != null) { try { bitmap.Dispose(); } catch { } }
             });
         }
 

@@ -15,6 +15,40 @@ can use, modify, share and redistribute it, including commercially, as long as
 the copyright and permission notice are kept. The source code lives at
 [`ady-exe/lilt-source`](https://github.com/ady-exe/lilt-source).
 
+Version **2.4.4** hardens the native widget artwork pipeline and adds a repeatable widget stress benchmark:
+
+- **Owned artwork bitmaps.** `ArtworkLoader` now hands each widget its own copy
+  of a cached cover (`TakeCachedCopy`). Evicted cache entries are disposed as
+  soon as they leave the cache, and the mini-player and notification dispose the
+  image they replace, any image left over from a stale download callback, and
+  their image on close. Neither widget paints from a bitmap the cache can evict
+  underneath it. A failed scale also disposes its half-built target bitmap.
+- **Bounded failure memory.** Failed artwork URLs are remembered in a bounded
+  FIFO set (64 entries) instead of an unbounded `HashSet`, so a long session
+  with changing broken links cannot grow without limit.
+- **Hardened cover downloads.** Redirects are followed manually (up to three
+  hops) with automatic redirects off; every destination must resolve to HTTPS.
+  Images are rejected when they exceed 4096 px on either side or 16 million
+  pixels before scaling, alongside the existing 6 MB download cap, 5 s timeouts
+  and TLS 1.2. Missing redirect destinations and oversized responses fail
+  cleanly and are cached as bounded failures.
+- **Widget benchmark.** `npm run widget-benchmark`
+  (`scripts/widget-benchmark.mjs`) copies `dist/Lilt.exe` to an isolated temp
+  folder and port, runs mini-player close/reopen cycles across accent colours, a
+  visible mini-player soak and real track changes when Spotify is playing, and
+  samples process-tree memory, CPU, handles and GDI/USER objects. It writes
+  `build/widget-benchmark.json` and accepts `--cycles N`, `--soak-seconds N` and
+  `--track-changes N` (defaults 10 / 30 / 4); for the longer soak use
+  `--soak-seconds 1800 --track-changes 100`. It notices if the window was closed
+  or a dashboard opened by hand during the run and marks that run as interfered.
+- **Same size and targets.** `dist/Lilt.exe` is 92.7 MB (88.4 MiB). Measured on
+  2.4.4: fresh hidden **44.0 MB private WS** and 0.797% of one core; window open
+  **104.7 MB** and 3.337% of one core; after closing **48.0 MB** and 0.771%;
+  after the 3-minute soak **49.0 MB** and **0.552%** of one core (0.999
+  CPU-seconds over 181.1 s). `LiltMedia.exe` stayed at 31.1–32.3 MB working set
+  (16.6–17.9 MB private bytes) and the Node backend at 55.3–59.2 MB working set.
+  All targets are met.
+
 Version **2.4.3** polishes the mini-player and track notification and cleans up the source tree:
 
 - **Mini-player layout.** The card is 384×140 logical pixels. The transport
@@ -138,19 +172,18 @@ Version **2.4.0** is a quality-of-life release for the things you reach for whil
   the mini-player when both are on. Toggle it in **Settings → Desktop app** or
   the tray menu.
 - **Size and RAM/CPU targets kept.** `dist/Lilt.exe` is **92.7 MB** (88.4 MiB),
-  under 100 MB and only 0.05 MB larger than 2.3.0; the widgets are GDI+ drawing
-  and one small hidden hotkey window in the existing host process, and both
-  options are off by default. Measured on 2.4.0 with the official benchmark
-  (new options off, Spotify playing): fresh hidden **45.9 MB private WS** and
-  0.590% of one core; window open **111.2 MB** and 2.723% of one core; after
-  closing **47.5 MB** and 0.847%; after the 3-minute soak **53.7 MB** and
-  **0.543%** of one core (0.984 CPU-seconds over 181.1 s). `LiltMedia.exe`
-  stayed at 29.0–33.0 MB working set (14.4–19.2 MB private) and the Node backend
-  at 55.8–63.8 MB working set. Every 2.4.0 target is met: dashboard under
-  120 MB, tray under 55 MB after the soak, tray CPU under 1%, helper 29–34 MB,
-  and fresh tray at 45.9 MB (same as 2.3.0). The Node backend runs with
-  `NODE_OPTIONS=--max-old-space-size=80` so its heap stays flat in long tray
-  sessions (about 3 MB lower in a 160 s comparison).
+  under 100 MB; the widgets are GDI+ drawing and one small hidden hotkey window
+  in the existing host process, and both options are off by default. Measured
+  on 2.4.4 with the official benchmark (new options off, Spotify playing):
+  fresh hidden **44.0 MB private WS** and 0.797% of one core; window open
+  **104.7 MB** and 3.337% of one core; after closing **48.0 MB** and 0.771%;
+  after the 3-minute soak **49.0 MB** and **0.552%** of one core (0.999
+  CPU-seconds over 181.1 s). `LiltMedia.exe` stayed at 31.1–32.3 MB working set
+  (16.6–17.9 MB private bytes) and the Node backend at 55.3–59.2 MB working set.
+  Every target is met: dashboard under 120 MB, tray under 55 MB after the soak,
+  tray CPU under 1%, helper about 31–32 MB, and fresh tray at 44.0 MB. The Node
+  backend runs with `NODE_OPTIONS=--max-old-space-size=80` so its heap stays flat
+  in long tray sessions (about 3 MB lower in a 160 s comparison).
 
 Version **2.3.0** is a small QOL and memory/CPU target release:
 
@@ -418,6 +451,7 @@ npm test           # 202 tests in 22 files, no network or real Discord/Spotify n
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt)
 npm run benchmark  # optional real-process RAM/CPU run (needs dist/Lilt.exe and the Spotify desktop app)
+npm run widget-benchmark  # optional mini-player/notification leak and stress run (accepts --cycles, --soak-seconds, --track-changes)
 ```
 
 Tests use Node's built-in runner, fake or mocked timers, fake `fetch` functions,
@@ -445,10 +479,10 @@ consistent between editors.
    step; both `--skip-icon` and a failed browser render reuse an existing
    `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v2.4.3`.
+   source repo, e.g. `git tag v2.4.4`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v2.4.3` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
+   release `v2.4.4` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
    `dist/LICENSE.txt` and `dist/THIRD-PARTY-NOTICES.txt`.
 
 The packaged `dist/Lilt.exe` is a small C# desktop host with an embedded Node 24
@@ -597,9 +631,13 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
     (`coral`/`violet`/`mint`/`amber`/`sky`, with the coral default) for the
     native widgets.
   - `ArtworkLoader` downloads cover art over HTTPS only (5 s timeouts, 6 MB cap,
-    TLS 1.2), scales it once to a 192×192 square and keeps an 8-entry in-memory
-    cache; failed URLs are remembered so pages do not refetch them every poll.
-    Results are marshalled back to the UI thread through a hidden `Control`.
+    TLS 1.2, manual HTTPS-only redirects up to three hops), rejects images over
+    4096 px on either side or 16 million pixels, scales it once to a 192×192
+    square and keeps an 8-entry in-memory cache. Evicted entries are disposed,
+    callers get owned clones (`TakeCachedCopy`) that the widgets dispose when
+    replaced or closed, and failed URLs live in a bounded 64-entry FIFO set so
+    pages do not refetch them and the set cannot grow without limit. Results are
+    marshalled back to the UI thread through a hidden `Control`.
   - `MiniPlayerForm` is one borderless, always-on-top, custom-painted window
     (384×140 logical pixels, DPI-scaled) with a 250 ms repaint timer only while
     visible and playing. Windows 11 rounds it through DWM (no outline stroke);
@@ -1015,7 +1053,7 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `src/server/server.ts` | HTTP server, routing (config, playback seek/control, Spotify/Discord reconnect, startup, updates + plan, data reset, presence pause/test, host snapshot, app quit/stop), validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt`. |
 | `src/desktop/Program.cs` | Desktop entry point (`winexe`): `--startup`, `--apply-update`, `--quit`, single-instance mutex and show/quit events, extraction of embedded backend/`LiltMedia.exe`/WebView2 files to `%LOCALAPPDATA%\Lilt\app\<version>` (refreshed when the host exe is newer), old-version cleanup, `AssemblyResolve` and `SetLoaderDllFolderPath` setup. |
 | `src/desktop/LiltApplication.cs` | Tray icon and lifetime: port choice, backend launch/health wait/auto-restart (5 attempts), `/api/host` polling (track item and direct Play/Pause/Next/Previous, presence state, open-on-play, mini-player, track-change notifications, global shortcuts, dashboard quit), saving settings from the tray/mini-player via `POST /api/config`, update balloon/start-update flow, WebView2 disposal on hide/minimize, tray menu (Open Lilt, current song, Play/Pause, Next track, Previous track, Pause/Resume Discord presence, Compact mini-player, Track-change notifications, Reconnect Discord, Open in browser, Start with Windows, Check for updates, Quit Lilt), left-click-open tray icon, `--tray`/`--browser`, fallback to browser, cleanup of widgets/hotkeys/artwork on exit and session end. |
-| `src/desktop/HostWidgets.cs` | Native optional widgets for the host: `HostSnapshot` (parses the `/api/host` snapshot including `accent`), `AccentPalette` (the five Customize accent colours), `ArtworkLoader` (HTTPS-only cover downloads, 192px square cache of 8), `MiniPlayerForm` (borderless always-on-top custom-painted 384×140 mini-player with a 96px cover, accent-dot eyebrow, title, artist, centred transport controls, elapsed/total time around a full-width accent-gradient progress bar, tinted with the chosen accent, DWM-rounded without an outline), `TrackToast` (368×96 no-activate accent-tinted track-change notification with 72px artwork that closes after 6 s), `HotkeyManager` (message-only `NativeWindow` with `RegisterHotKey`/`MOD_NOREPEAT`), and shared GDI+ drawing helpers. |
+| `src/desktop/HostWidgets.cs` | Native optional widgets for the host: `HostSnapshot` (parses the `/api/host` snapshot including `accent`), `AccentPalette` (the five Customize accent colours), `ArtworkLoader` (HTTPS-only cover downloads with HTTPS-only redirects, size and pixel limits, bounded failed-URL set, owned clones and a 192px square cache of 8), `MiniPlayerForm` (borderless always-on-top custom-painted 384×140 mini-player with a 96px cover, accent-dot eyebrow, title, artist, centred transport controls, elapsed/total time around a full-width accent-gradient progress bar, tinted with the chosen accent, DWM-rounded without an outline), `TrackToast` (368×96 no-activate accent-tinted track-change notification with 72px artwork that closes after 6 s), `HotkeyManager` (message-only `NativeWindow` with `RegisterHotKey`/`MOD_NOREPEAT`), and shared GDI+ drawing helpers. |
 | `src/lookupCache.ts` | `LookupCache`: small LRU plus in-flight deduplication shared by `ArtworkService` and `SpotifyLinkService` (caches hits and misses, never errors). |
 | `src/desktop/BrowserWindow.cs` | WebView2 window: dark WinForms form + DWM title bar, lazy WebView2 environment in `%LOCALAPPDATA%\Lilt\WebView2` with lean startup flags plus `--single-process --disable-gpu` (SmartScreen stays enabled), external links via `ShellOpen`, close or minimize hides to tray and releases WebView2, recreated next time. |
 | `src/desktop/HostSupport.cs` | Desktop helpers: `HostLog`, localhost `Http` client, `PortChooser`, per-user `StartupRegistry`, `MiniJson`, `ShellOpen` (clean-env browser launch), `SelfUpdater` (rollback-safe exe swap: ReplaceFile, move-old-aside/install/restore fallback, direct CreateProcess relaunch; keeps `Lilt.exe.old` on failure), `BackendService` (hidden child, env setup, output tail, health polling, clean `/api/app/stop` stop with kill only as fallback). |
@@ -1031,6 +1069,7 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `scripts/webview2.mjs` | Build-time helper: downloads the pinned `Microsoft.Web.WebView2` NuGet package, verifies its SHA-256 and extracts the managed DLLs, x64 loader and licence/notice texts into `build/webview2` (cached; never a runtime download). |
 | `scripts/package.mjs` | Produces the desktop app: bundles, compiles the native C# `LiltMedia.exe` helper, builds the stamped backend SEA, fetches WebView2, compiles and stamps the C# host, embeds backend + media helper + WebView2 resources, and writes `dist/Lilt.exe`, checksums, licence and third-party notices. |
 | `scripts/benchmark.mjs` | Optional real-process benchmark (`npm run benchmark`): copies `dist/Lilt.exe` to an isolated folder, measures hidden-fresh, open-window, hidden-after-close and hidden-soak states, sums every Lilt child process's working set, private bytes, private working set and CPU time, and writes `build/benchmark.json`. Accepts `--soak-seconds N`. |
+| `scripts/widget-benchmark.mjs` | Optional native-widget stress benchmark (`npm run widget-benchmark`): runs isolated close/reopen cycles across accents, a visible mini-player soak and optional real Spotify track changes, samples host and process-tree private working set, CPU, handles and GDI/USER object counts, warns about external clicks/dashboard opens, and writes `build/widget-benchmark.json`. Accepts `--cycles N`, `--soak-seconds N` and `--track-changes N`. |
 | `test/*.test.ts` | Unit + integration tests, 202 in 22 files (`desktop.test.ts` guards the manifest, host build, embedded resources, media helper, updater, shell env cleanup, direct tray controls, mini-player/notification/hotkey widgets, playback/update/restart wiring and hide/dispose behaviour; `dashboard.test.ts` checks the five-tab markup, every `byId` target, appearance controls and CSS themes, rich recently played rows, mini-player/notification/shortcut settings, update/settings controls and tab wiring; `config.test.ts` covers appearance, mini-player, notification and shortcut validation/normalisation; `app.test.ts` drives the full flow through HTTP; `appFeatures.test.ts` covers startup, playback controls, host state, reconnect and the update check/download/install/cancel API; `update.test.ts` covers versions, download/checksum/install plan/cancel and errors; `dataSafety.test.ts` covers config mirrors, statistics safety copies/restores and intentional clears; `playbackSync.test.ts` covers timeline anchors, seek guard, jump filter, controls and the native helper protocol; `stats.test.ts` covers play counting, checkpoints, crash recovery, artwork storage/backfill and migration, clear and newer-schema protection; `diagnostics.test.ts`, `log.test.ts`, `planner.test.ts`, `publisher.test.ts`, `spotifyLink.test.ts` and `rateLimit.test.ts` cover the rest). |
 | `docs/` | Screenshots used by the public README and guide. |
 
@@ -1052,7 +1091,7 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   tray; reopening builds a fresh window. Since 2.3.0 the visible window runs
   WebView2 as one software-rendered browser process (`--single-process
   --disable-gpu`), so Edge's normal six-process layout is gone. The optional
-  2.4.x mini-player (376×120) and track-change toast are custom-painted GDI+
+  2.4.x mini-player (384×140) and track-change toast are custom-painted GDI+
   windows in the existing host process, both tinted from the Customize accent
   via `AccentPalette`; the optional global shortcuts are a hidden
   `RegisterHotKey` window. All three and the artwork loader are created lazily,
@@ -1060,19 +1099,19 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   `NODE_OPTIONS=--max-old-space-size=80` (its live heap is a few megabytes),
   which keeps its private working set from expanding during a long tray soak
   (about 3 MB lower in a 160 s comparison) without raising CPU. Measured on
-  2.4.3 over all Lilt child processes with the new options off, each state after
-  a 60 s settle: hidden fresh 237.0 MB working set / 109.8 MB private / **42.3
-  MB private working set** (5 processes, 0 WebView2, 0.488% of one core);
-  window open 487.7 / 186.9 / **105.4 MB private WS** (7 processes, 2 WebView2:
-  browser + crashpad, 3.027% of one core); hidden after closing 249.0 / 111.8 /
-  **44.7 MB private WS** (0 WebView2, 0.537% of one core); hidden 3-minute soak
-  252.1 / 113.6 / **46.7 MB private WS** with 1.515 CPU-seconds over 181.1 s
-  (0.836% of one core). `LiltMedia.exe` sat at 29.3–30.7 MB working set /
-  14.6–16.5 MB private and the Node backend at 55.6–59.0 MB working set. All
-  targets are met: dashboard under 120 MB (105.4), tray under 55 MB after the
-  soak (46.7), tray CPU under 1% (0.836%), helper 29.3–30.7 MB, and fresh tray
-  at 42.3 MB. With the mini-player visible the host process stayed around 34–35
-  MB private in testing. `scripts/benchmark.mjs` (`npm run benchmark`)
+  2.4.4 over all Lilt child processes with the new options off, each state after
+  a 60 s settle: hidden fresh 150.9 MB working set / 110.7 MB private / **44.0
+  MB private working set** (5 processes, 0 WebView2, 0.797% of one core);
+  window open 397.4 / 184.8 / **104.7 MB private WS** (7 processes, 2 WebView2:
+  browser + crashpad, 3.337% of one core); hidden after closing 164.4 / 115.3 /
+  **48.0 MB private WS** (0 WebView2, 0.771% of one core); hidden 3-minute soak
+  166.5 / 116.6 / **49.0 MB private WS** with 0.999 CPU-seconds over 181.1 s
+  (0.552% of one core). `LiltMedia.exe` sat at 31.1–32.3 MB working set /
+  16.6–17.9 MB private bytes and the Node backend at 55.3–59.2 MB working set. All
+  targets are met: dashboard under 120 MB (104.7), tray under 55 MB after the
+  soak (49.0), tray CPU under 1% (0.552%), helper about 31–32 MB, and fresh tray
+  at 44.0 MB. With the mini-player visible the host process has stayed around
+  34–35 MB private in testing. `scripts/benchmark.mjs` (`npm run benchmark`)
   reproduces the table in `build/benchmark.json`. The single-process mode is
   outside Edge's normal supported architecture; Lilt mitigates that by only
   showing its own local dashboard, opening external links in the default
@@ -1093,8 +1132,16 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   (the same five accent values as the dashboard CSS variables) and update live
   when Customize changes; the toast is `WS_EX_NOACTIVATE`/`WS_EX_TOOLWINDOW`,
   closes itself after 6 s and never takes focus. Cover art for both is
-  downloaded over HTTPS only (5 s timeouts, 6 MB cap, TLS 1.2), scaled once to
-  192×192 and kept in an 8-entry in-memory cache. The artwork float in the
+  downloaded over HTTPS only (5 s timeouts, 6 MB cap, TLS 1.2, manual HTTPS-only
+  redirects up to three hops, at most 4096 px per side and 16 million pixels),
+  scaled once to 192×192 and kept in an 8-entry in-memory cache. Evicted entries
+  are disposed, failed URLs are kept in a bounded 64-entry FIFO set, and each
+  widget owns and disposes its displayed copy, so the cache can never dispose a
+  bitmap while it is being painted. `npm run widget-benchmark`
+  (`scripts/widget-benchmark.mjs`) exercises repeated close/reopen cycles, a
+  visible soak and real track changes, reporting host/process-tree memory, CPU,
+  handles and GDI/USER counts (with `--soak-seconds 1800 --track-changes 100`
+  for the long soak). The artwork float in the
   dashboard is a single transform-only CSS animation, and **Reduce motion** (or
   Windows' reduced motion setting) stops it; recently played thumbnails are
   lazy-loaded and fall back to a note if an image fails.

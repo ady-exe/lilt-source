@@ -1,6 +1,6 @@
 {
   "name": "lilt",
-  "version": "2.4.3",
+  "version": "2.4.4",
   "license": "MIT",
   "type": "module",
   "description": "Show the Spotify lyric you're hearing as your Discord status.",
@@ -23,7 +23,8 @@
     "test": "node --test \"test/*.test.ts\"",
     "check": "npm run typecheck && npm test",
     "package": "node scripts/package.mjs",
-    "benchmark": "node scripts/benchmark.mjs"
+    "benchmark": "node scripts/benchmark.mjs",
+    "widget-benchmark": "node scripts/widget-benchmark.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

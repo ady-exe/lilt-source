@@ -288,16 +288,27 @@ namespace LiltDesktop
         }
     }
 
-    /// <summary>Downloads cover art once per URL and keeps a few small square copies in memory.</summary>
+    /// <summary>
+    /// Downloads cover art once per URL over HTTPS, keeps a few small square
+    /// copies in a bounded cache and hands callers their own clones. Cache
+    /// entries are disposed when evicted; failed URLs are remembered in a
+    /// bounded set so a bad link is not retried on every poll.
+    /// </summary>
     internal sealed class ArtworkLoader : IDisposable
     {
         private const int ArtSize = 192;
         private const int MaxEntries = 8;
+        private const int MaxFailedEntries = 64;
+        private const int MaxRedirects = 3;
+        private const int MaxArtworkBytes = 6 * 1024 * 1024;
+        private const int MaxArtworkDimension = 4096;
+        private const long MaxArtworkPixels = 16 * 1000 * 1000;
         private readonly Control dispatcher;
         private readonly object gate = new object();
         private readonly Dictionary<string, Bitmap> cache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Action<Bitmap>>> waiting = new Dictionary<string, List<Action<Bitmap>>>(StringComparer.Ordinal);
         private readonly HashSet<string> failed = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Queue<string> failedOrder = new Queue<string>();
         private bool disposed;
 
         public ArtworkLoader(Control dispatcher)
@@ -310,32 +321,39 @@ namespace LiltDesktop
             catch { }
         }
 
-        public Bitmap Cached(string url)
+        /// <summary>Returns an owned copy of a cached cover, or null. Dispose it when done.</summary>
+        public Bitmap TakeCachedCopy(string url)
         {
             if (string.IsNullOrEmpty(url)) return null;
             lock (gate)
             {
                 Bitmap bitmap;
-                return cache.TryGetValue(url, out bitmap) ? bitmap : null;
+                if (!cache.TryGetValue(url, out bitmap)) return null;
+                return CopyBitmap(bitmap);
             }
         }
 
+        /// <summary>
+        /// Calls the callback on the UI thread with an owned cover bitmap, or
+        /// null when the URL is invalid, failed or the download failed. The
+        /// callback is responsible for disposing a non-null bitmap.
+        /// </summary>
         public void Request(string url, Action<Bitmap> callback)
         {
             if (callback == null || disposed) return;
             if (string.IsNullOrEmpty(url) || url.Length > 2048 || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
-                Deliver(callback, null);
+                DeliverNull(callback);
                 return;
             }
-            Bitmap cached = null;
+            bool cached = false;
             bool knownBad = false;
             lock (gate)
             {
                 if (disposed) return;
-                if (cache.TryGetValue(url, out cached))
+                if (cache.ContainsKey(url))
                 {
-                    // deliver below, outside the lock
+                    cached = true;
                 }
                 else if (failed.Contains(url))
                 {
@@ -356,20 +374,54 @@ namespace LiltDesktop
                     return;
                 }
             }
-            Deliver(callback, knownBad ? null : cached);
+            if (cached) DeliverCopy(callback, url);
+            else if (knownBad) DeliverNull(callback);
         }
 
-        private void Deliver(Action<Bitmap> callback, Bitmap bitmap)
+        private void DeliverNull(Action<Bitmap> callback)
         {
             if (disposed) return;
             try
             {
                 if (dispatcher.IsHandleCreated && !dispatcher.IsDisposed)
                 {
-                    dispatcher.BeginInvoke((Action)delegate { if (!disposed) callback(bitmap); });
+                    dispatcher.BeginInvoke((Action)delegate
+                    {
+                        if (!disposed) callback(null);
+                    });
                 }
             }
             catch { }
+        }
+
+        private void DeliverCopy(Action<Bitmap> callback, string url)
+        {
+            if (disposed) return;
+            try
+            {
+                if (dispatcher.IsHandleCreated && !dispatcher.IsDisposed)
+                {
+                    dispatcher.BeginInvoke((Action)delegate
+                    {
+                        if (disposed) return;
+                        Bitmap copy = TakeCachedCopy(url);
+                        callback(copy);
+                    });
+                }
+            }
+            catch { }
+        }
+
+        private static Bitmap CopyBitmap(Bitmap source)
+        {
+            try
+            {
+                return new Bitmap(source);
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private void Load(string url)
@@ -377,34 +429,17 @@ namespace LiltDesktop
             Bitmap scaled = null;
             try
             {
-                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
-                request.Method = "GET";
-                request.Proxy = null;
-                request.KeepAlive = false;
-                request.Timeout = 5000;
-                request.ReadWriteTimeout = 5000;
-                request.AllowAutoRedirect = true;
-                request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                request.UserAgent = "Lilt/" + HostInfo.Version + " (https://github.com/ady-exe/lilt)";
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                using (Stream stream = response.GetResponseStream())
-                using (MemoryStream memory = new MemoryStream())
+                byte[] bytes = DownloadBytes(url);
+                using (MemoryStream memory = new MemoryStream(bytes))
+                using (Image source = Image.FromStream(memory, false, true))
                 {
-                    if (response.ContentLength > 6 * 1024 * 1024) throw new InvalidOperationException("Cover art is too large.");
-                    byte[] buffer = new byte[16384];
-                    int read;
-                    int total = 0;
-                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    if (source.Width <= 0 || source.Height <= 0
+                        || source.Width > MaxArtworkDimension || source.Height > MaxArtworkDimension
+                        || (long)source.Width * source.Height > MaxArtworkPixels)
                     {
-                        total += read;
-                        if (total > 6 * 1024 * 1024) throw new InvalidOperationException("Cover art is too large.");
-                        memory.Write(buffer, 0, read);
+                        throw new InvalidOperationException("Cover art dimensions are too large.");
                     }
-                    memory.Position = 0;
-                    using (Image source = Image.FromStream(memory))
-                    {
-                        scaled = ScaleCover(source);
-                    }
+                    scaled = ScaleCover(source);
                 }
             }
             catch
@@ -423,7 +458,7 @@ namespace LiltDesktop
                 }
                 if (scaled == null)
                 {
-                    failed.Add(url);
+                    RememberFailure(url);
                 }
                 else
                 {
@@ -431,7 +466,15 @@ namespace LiltDesktop
                     {
                         string oldest = null;
                         foreach (string key in cache.Keys) { oldest = key; break; }
-                        if (oldest != null) cache.Remove(oldest);
+                        if (oldest != null)
+                        {
+                            Bitmap evicted = cache[oldest];
+                            cache.Remove(oldest);
+                            if (evicted != null)
+                            {
+                                try { evicted.Dispose(); } catch { }
+                            }
+                        }
                     }
                     cache[url] = scaled;
                 }
@@ -440,33 +483,108 @@ namespace LiltDesktop
             }
             if (callbacks != null)
             {
-                for (int i = 0; i < callbacks.Count; i++) Deliver(callbacks[i], scaled);
+                for (int i = 0; i < callbacks.Count; i++)
+                {
+                    if (scaled != null) DeliverCopy(callbacks[i], url);
+                    else DeliverNull(callbacks[i]);
+                }
             }
+        }
+
+        private void RememberFailure(string url)
+        {
+            if (!failed.Add(url)) return;
+            failedOrder.Enqueue(url);
+            while (failed.Count > MaxFailedEntries && failedOrder.Count > 0)
+            {
+                string oldest = failedOrder.Dequeue();
+                failed.Remove(oldest);
+            }
+        }
+
+        private static byte[] DownloadBytes(string url)
+        {
+            string current = url;
+            for (int hop = 0; hop <= MaxRedirects; hop++)
+            {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(current);
+                request.Method = "GET";
+                request.Proxy = null;
+                request.KeepAlive = false;
+                request.Timeout = 5000;
+                request.ReadWriteTimeout = 5000;
+                request.AllowAutoRedirect = false;
+                request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                request.UserAgent = "Lilt/" + HostInfo.Version + " (https://github.com/ady-exe/lilt)";
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                {
+                    int status = (int)response.StatusCode;
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                    {
+                        string location = response.Headers["Location"];
+                        if (string.IsNullOrEmpty(location)) throw new InvalidOperationException("Cover art redirect has no destination.");
+                        Uri next;
+                        if (!Uri.TryCreate(new Uri(current), location, out next)
+                            || !string.Equals(next.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException("Cover art redirect must stay on HTTPS.");
+                        }
+                        if (hop == MaxRedirects) throw new InvalidOperationException("Too many cover art redirects.");
+                        current = next.AbsoluteUri;
+                        continue;
+                    }
+                    if (status < 200 || status >= 300) throw new InvalidOperationException("Cover art request failed.");
+                    if (response.ContentLength > MaxArtworkBytes) throw new InvalidOperationException("Cover art is too large.");
+                    using (Stream stream = response.GetResponseStream())
+                    using (MemoryStream memory = new MemoryStream())
+                    {
+                        byte[] buffer = new byte[16384];
+                        int read;
+                        int total = 0;
+                        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            total += read;
+                            if (total > MaxArtworkBytes) throw new InvalidOperationException("Cover art is too large.");
+                            memory.Write(buffer, 0, read);
+                        }
+                        return memory.ToArray();
+                    }
+                }
+            }
+            throw new InvalidOperationException("Too many cover art redirects.");
         }
 
         private static Bitmap ScaleCover(Image source)
         {
             Bitmap target = new Bitmap(ArtSize, ArtSize, PixelFormat.Format32bppPArgb);
-            using (Graphics g = Graphics.FromImage(target))
+            try
             {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.SmoothingMode = SmoothingMode.HighQuality;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.CompositingQuality = CompositingQuality.HighQuality;
-                float scale = Math.Max((float)ArtSize / source.Width, (float)ArtSize / source.Height);
-                float w = source.Width * scale;
-                float h = source.Height * scale;
-                float x = (ArtSize - w) / 2f;
-                float y = (ArtSize - h) / 2f;
-                PointF[] destination = new PointF[]
+                using (Graphics g = Graphics.FromImage(target))
                 {
-                    new PointF(x, y),
-                    new PointF(x + w, y),
-                    new PointF(x, y + h)
-                };
-                g.DrawImage(source, destination, new RectangleF(0, 0, source.Width, source.Height), GraphicsUnit.Pixel);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = CompositingQuality.HighQuality;
+                    float scale = Math.Max((float)ArtSize / source.Width, (float)ArtSize / source.Height);
+                    float w = source.Width * scale;
+                    float h = source.Height * scale;
+                    float x = (ArtSize - w) / 2f;
+                    float y = (ArtSize - h) / 2f;
+                    PointF[] destination = new PointF[]
+                    {
+                        new PointF(x, y),
+                        new PointF(x + w, y),
+                        new PointF(x, y + h)
+                    };
+                    g.DrawImage(source, destination, new RectangleF(0, 0, source.Width, source.Height), GraphicsUnit.Pixel);
+                }
+                return target;
             }
-            return target;
+            catch
+            {
+                try { target.Dispose(); } catch { }
+                throw;
+            }
         }
 
         public void Dispose()
@@ -482,6 +600,7 @@ namespace LiltDesktop
                 cache.Clear();
                 waiting.Clear();
                 failed.Clear();
+                failedOrder.Clear();
             }
         }
     }
@@ -802,17 +921,29 @@ namespace LiltDesktop
             Invalidate();
         }
 
-        public void SetArtwork(string url, Image image)
+        /// <summary>Takes ownership of the image when the URL still matches; returns false otherwise.</summary>
+        public bool SetArtwork(string url, Image image)
         {
-            if (!string.Equals(url, artworkUrl, StringComparison.Ordinal)) return;
-            artwork = image;
-            Invalidate();
+            if (!string.Equals(url, artworkUrl, StringComparison.Ordinal)) return false;
+            ReplaceArtwork(image);
+            return true;
         }
 
-        public void SetArtworkUrl(string url, Image cached)
+        /// <summary>Takes ownership of the new image and releases the previous one.</summary>
+        public void SetArtworkUrl(string url, Image ownedImage)
         {
             artworkUrl = url ?? "";
-            artwork = cached;
+            ReplaceArtwork(ownedImage);
+        }
+
+        private void ReplaceArtwork(Image image)
+        {
+            Image old = artwork;
+            artwork = image;
+            if (old != null && !ReferenceEquals(old, image))
+            {
+                try { old.Dispose(); } catch { }
+            }
             Invalidate();
         }
 
@@ -983,6 +1114,11 @@ namespace LiltDesktop
             if (disposing)
             {
                 try { progressTimer.Stop(); progressTimer.Dispose(); } catch { }
+                if (artwork != null)
+                {
+                    try { artwork.Dispose(); } catch { }
+                    artwork = null;
+                }
             }
             base.Dispose(disposing);
         }
@@ -1161,12 +1297,13 @@ namespace LiltDesktop
             }
         }
 
-        public void Present(string newTitle, string newArtist, string url, Image cached, int lift, string accent)
+        /// <summary>Takes ownership of the new image and releases the previous one.</summary>
+        public void Present(string newTitle, string newArtist, string url, Image ownedImage, int lift, string accent)
         {
             title = newTitle ?? "";
             artist = newArtist ?? "";
             artworkUrl = url ?? "";
-            artwork = cached;
+            ReplaceArtwork(ownedImage);
             palette = AccentPalette.For(accent);
             Lift = lift;
             closeTimer.Stop();
@@ -1176,10 +1313,22 @@ namespace LiltDesktop
             Invalidate();
         }
 
-        public void SetArtwork(string url, Image image)
+        /// <summary>Takes ownership of the image when the URL still matches; returns false otherwise.</summary>
+        public bool SetArtwork(string url, Image image)
         {
-            if (!string.Equals(url, artworkUrl, StringComparison.Ordinal)) return;
+            if (!string.Equals(url, artworkUrl, StringComparison.Ordinal)) return false;
+            ReplaceArtwork(image);
+            return true;
+        }
+
+        private void ReplaceArtwork(Image image)
+        {
+            Image old = artwork;
             artwork = image;
+            if (old != null && !ReferenceEquals(old, image))
+            {
+                try { old.Dispose(); } catch { }
+            }
             Invalidate();
         }
 
@@ -1229,6 +1378,11 @@ namespace LiltDesktop
             if (disposing)
             {
                 try { closeTimer.Stop(); closeTimer.Dispose(); } catch { }
+                if (artwork != null)
+                {
+                    try { artwork.Dispose(); } catch { }
+                    artwork = null;
+                }
             }
             base.Dispose(disposing);
         }

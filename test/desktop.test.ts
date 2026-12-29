@@ -192,7 +192,7 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(widgets, /private const float LogicalWidth = 368f/);
   assert.match(widgets, /private const float LogicalHeight = 96f/);
   assert.equal(widgets.includes('StrokeRound(g, new RectangleF(0.5f'), false, 'no border stroke around the widgets');
-  assert.match(widgets, /public void Present\(string newTitle, string newArtist, string url, Image cached, int lift, string accent\)/);
+  assert.match(widgets, /public void Present\(string newTitle, string newArtist, string url, Image ownedImage, int lift, string accent\)/);
   assert.match(widgets, /RegisterHotKey\(/);
   assert.match(widgets, /UnregisterHotKey\(/);
   assert.match(widgets, /ModControl \| ModAlt/);
@@ -201,6 +201,22 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(widgets, /ShowWithoutActivation/);
   assert.match(widgets, /"https:\/\/"/, 'only https cover art is downloaded for the native widgets');
   assert.match(widgets, /MaxEntries = 8/);
+  // Artwork ownership and download hardening: evicted cache entries are
+  // disposed, callers get owned clones, failed URLs are bounded, redirects are
+  // checked manually and stay on HTTPS, and oversized images are rejected.
+  assert.match(widgets, /TakeCachedCopy\(string url\)/);
+  assert.match(widgets, /evicted\.Dispose\(\)/);
+  assert.match(widgets, /old\.Dispose\(\)/);
+  assert.match(widgets, /MaxFailedEntries = 64/);
+  assert.match(widgets, /failedOrder\.Dequeue\(\)/);
+  assert.match(widgets, /MaxRedirects = 3/);
+  assert.match(widgets, /MaxArtworkDimension = 4096/);
+  assert.match(widgets, /MaxArtworkPixels = 16 \* 1000 \* 1000/);
+  assert.match(widgets, /request\.AllowAutoRedirect = false/);
+  assert.match(widgets, /Cover art redirect must stay on HTTPS/);
+  assert.match(widgets, /public bool SetArtwork\(string url, Image image\)/);
+  assert.match(app, /TakeCachedArtwork\(url\)/);
+  assert.doesNotMatch(app, /artworkLoader\.Cached\(/, 'widgets own copies instead of borrowing cache bitmaps');
   assert.match(widgets, /GetDouble\(body, "positionMs"/);
   assert.match(support, /public static double GetDouble\(/);
   assert.doesNotMatch(app, /playbackMenu/, 'playback controls are direct tray items, not a submenu');
