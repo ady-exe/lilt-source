@@ -227,8 +227,16 @@ test('Store keeps data paths together and records the statistics schema marker',
   const store = new Store(tmp.dir);
   assert.equal(store.statsPath, join(tmp.dir, 'statistics.db'));
   assert.equal(store.logPath, join(tmp.dir, 'lilt.log'));
+  assert.equal(store.hostLogPath, join(tmp.dir, 'host.log'));
   assert.equal(store.dataVersionPath, join(tmp.dir, 'data-version.json'));
   assert.equal(existsSync(store.dataVersionPath), false);
+
+  // Clear logs also removes the desktop window's own small log.
+  writeFileSync(store.hostLogPath, 'host line\n', 'utf8');
+  writeFileSync(join(tmp.dir, 'host.log.old'), 'old host line\n', 'utf8');
+  store.clearHostLog();
+  assert.equal(existsSync(store.hostLogPath), false);
+  assert.equal(existsSync(join(tmp.dir, 'host.log.old')), false);
 
   store.ensureDataVersion(1);
   assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });

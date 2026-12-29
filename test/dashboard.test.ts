@@ -113,6 +113,8 @@ test('dashboard script supports click, arrow-key, Home/End, hash and hashchange 
   assert.match(js, /location\.hash/);
   assert.match(js, /addEventListener\('hashchange'/);
   assert.match(js, /window\.scrollTo\(0, 0\)/);
+  // The dashboard reflects the tray's presence pause in its status note.
+  assert.ok(js.includes("Discord presence paused from the tray icon"));
 });
 
 test('dashboard styles define the tab bar, panel animation and responsive grids', () => {

@@ -41,7 +41,7 @@ export interface DiagnosticsInput {
   config: AppConfig;
   spotify: SpotifyStatus;
   discord: DiscordStatus & { configured: boolean; rpcError: string | null };
-  presence: PublisherStatus & { testActive: boolean; artworkDeferred: boolean };
+  presence: PublisherStatus & { testActive: boolean; artworkDeferred: boolean; paused?: boolean };
   nowPlaying: DiagnosticNowPlaying | null;
   lyrics: CurrentLyrics | null;
   absence: 'nothing' | 'ad' | null;
@@ -232,6 +232,15 @@ function presenceCheck(input: DiagnosticsInput): DiagnosticCheck {
       tone: 'idle',
       headline: 'Not sending',
       detail: 'Nothing is sent to Discord until it is set up.',
+    };
+  }
+  if (presence.paused) {
+    return {
+      id: 'presence',
+      label: 'Discord status',
+      tone: 'idle',
+      headline: 'Paused',
+      detail: 'Discord presence is paused from the tray menu. Choose Resume Discord presence there to show your status again.',
     };
   }
   if (discord.rpcError) {

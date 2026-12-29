@@ -502,6 +502,40 @@ test('buildDiagnostics explains presence waits: rate limits, test status, reject
   assert.match(waitingLast.presence?.detail ?? '', /as soon as Discord connects\. Last successful update was at 14:04:39\./);
 });
 
+test('buildDiagnostics shows when Discord presence is paused from the tray', () => {
+  const configured = makeConfig({ discordClientId: '123456789012345678' });
+  const connected = { configured: true, connected: true, user: 'ady', error: null, rpcError: null };
+  const checks = checksById(
+    makeInput({
+      config: configured,
+      discord: connected,
+      spotify: { detected: true, error: null },
+      nowPlaying: liveNowPlaying(),
+      lyrics: syncedLyrics(12),
+      presence: {
+        sentInWindow: 0,
+        maxUpdates: 5,
+        windowMs: 20_100,
+        minIntervalMs: 4000,
+        lastSentAt: NOW - 5000,
+        nextAllowedAt: null,
+        pending: false,
+        waitingForConnection: false,
+        testActive: false,
+        artworkDeferred: false,
+        paused: true,
+      },
+    }),
+  );
+  assert.equal(checks.discord?.tone, 'ok', 'the Discord connection itself is still healthy');
+  assert.equal(checks.presence?.tone, 'idle');
+  assert.equal(checks.presence?.headline, 'Paused');
+  assert.equal(
+    checks.presence?.detail,
+    'Discord presence is paused from the tray menu. Choose Resume Discord presence there to show your status again.',
+  );
+});
+
 test('buildDiagnostics reports the three statistics states', () => {
   const off = checksById(makeInput({ statistics: makeStats({ enabled: false }) }));
   assert.equal(off.statistics?.tone, 'idle');

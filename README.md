@@ -10,6 +10,25 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
+Version **2.0.0** turns Lilt into a native Windows desktop app. The download is
+still one `Lilt.exe`, but double-clicking it now opens a **Lilt window and tray
+icon** instead of a command prompt: the dashboard, Connections, Preferences,
+Statistics and Logs live in an embedded Microsoft Edge WebView2 window with
+Lilt's own icon and taskbar entry. Closing the window hides Lilt to the system
+tray. The tray menu can reopen it, pause/resume Discord presence, reconnect
+Discord, open the dashboard in a browser, toggle Start with Windows, or quit.
+Quit stops the hidden Node background service cleanly through `/api/app/quit`
+(finishing statistics, Discord cleanup and the log); the helper never just
+kills it unless it refuses to stop. Lilt requests **no administrator rights**:
+the manifest is `asInvoker`, Start with Windows is a per-user `Run` entry and
+the host runs as the signed-in user. The host, the Node backend and the
+WebView2 SDK files are all embedded in the single exe; on first launch the
+runtime files are extracted to `%LOCALAPPDATA%\Lilt\app\<version>` and reused.
+WebView2 uses the Edge WebView2 Runtime already present on Windows 10/11; if it
+is missing, Lilt falls back to opening the dashboard in the default browser
+from the tray. The browser dashboard (`npm start`, `--browser` and the tray's
+**Open in browser**) is kept as well.
+
 Version **1.6.0** reorganises the dashboard into four tabs — **Now playing**,
 **Customize**, **Statistics** and **Logs** — so nothing is crammed onto one
 page. Customize puts Connections and Preferences side by side; Statistics
@@ -62,38 +81,51 @@ the public repository as its setup guide).
 
 ## Quick start
 
-Requirements: **Windows 10 or 11** (the playback helper uses Windows' media
-session), **Node.js 24 or newer** (the source runs directly as TypeScript using
-Node's built-in type stripping) and npm. For packaging you also need Windows,
-PowerShell and an installed Chromium-based browser to rasterise the app icon.
+Requirements: **Windows 10 or 11 (64-bit)** (playback uses the Windows media
+session; the desktop host uses the .NET Framework 4.6.2+ runtime and WebView2
+Runtime that come with Windows 10/11), **Node.js 24 or newer** for source
+development (it runs directly as TypeScript using Node's built-in type
+stripping) and npm. Packaging additionally needs the .NET Framework C# compiler
+(`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), PowerShell, an
+installed Chromium-based browser to rasterise the app icon, and internet access
+the first time to fetch the pinned `Microsoft.Web.WebView2` SDK from NuGet
+(cached in `build/webview2`).
 
 ```powershell
 npm install        # dev tooling only; Lilt itself has zero runtime dependencies
-npm start          # build once, then run build/lilt.cjs
+npm start          # build once, then run the background service in browser/dev mode
 npm run dev        # build once and run; re-run after changing src/ to pick up edits
+npm run package    # builds the desktop app: dist/Lilt.exe
 ```
 
-Then open <http://127.0.0.1:43820> (opened automatically unless `--no-open` or
-`LILT_NO_OPEN=1` is set). Enter a **Discord Application ID** in the dashboard, keep
-the **Discord desktop app** running, and play a song in the **Spotify desktop app**
+`npm start` runs the Node background service directly and opens the dashboard
+in your default browser at <http://127.0.0.1:43820> (unless `--no-open` or
+`LILT_NO_OPEN=1` is set). `npm run package` builds the real desktop experience:
+one `dist/Lilt.exe` with the Lilt window, tray icon, embedded backend and no
+console. Enter a **Discord Application ID** in the dashboard, keep the
+**Discord desktop app** running, and play a song in the **Spotify desktop app**
 on the same PC with any Spotify account (free is fine).
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `LILT_PORT` | `43820` | Dashboard port. |
-| `LILT_DATA_DIR` | `%APPDATA%\Lilt` | Where `config.json`, `statistics.db`, `lilt.log` and `data-version.json` live. |
-| `LILT_NO_OPEN` | unset | Set to `1` to stop Lilt opening the browser on launch. |
+| `LILT_PORT` | `43820` | Dashboard port. The desktop launcher falls back to the next free port when 43820 is taken, unless `LILT_PORT` is set explicitly. |
+| `LILT_DATA_DIR` | `%APPDATA%\Lilt` | Where `config.json`, `statistics.db`, `lilt.log`, `host.log` and `data-version.json` live. |
+| `LILT_NO_OPEN` | unset | Set to `1` to stop dev mode opening a browser; the desktop launcher starts hidden in the tray instead. |
 | `CHROME_PATH` | auto-detected | Browser used by `scripts/icon.mjs`. |
 
-`Lilt.exe --no-open` does the same as `LILT_NO_OPEN=1`.
+Desktop launcher flags for `Lilt.exe`: `--tray` (or `--no-open`) starts hidden in
+the tray, `--browser` starts in the tray and opens the dashboard in your default
+browser instead of the embedded window, and `--quit` asks a running Lilt to quit
+cleanly. A second normal launch just brings the existing Lilt window to the
+front (single instance).
 
 ## Checks
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 171 tests in 17 files, no network or real Discord/Spotify needed
+npm test           # 177 tests in 18 files, no network or real Discord/Spotify needed
 npm run check      # both
-npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt)
+npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt)
 ```
 
 Tests use Node's built-in runner, fake or mocked timers, fake `fetch` functions,
@@ -108,20 +140,29 @@ manual: run the built app while the Spotify desktop app plays and watch
 1. Bump `version` in `package.json` (the bundle injects it as `__APP_VERSION__`).
 2. `npm run check`, then `npm run package`. `scripts/package.mjs`:
    bundles and minifies with esbuild, builds `build/icon.ico` from
-   `assets/icon.svg`, creates a Node single-executable blob, copies `node.exe`
-   and stamps version info/icon with `rcedit`, injects the blob with `postject`,
-   then writes `dist/SHA256SUMS.txt` and `dist/LICENSE.txt`.
-   Use `--skip-icon` to skip the browser/icon step; both `--skip-icon` and a
-   failed browser render reuse an existing `build/icon.ico` when there is one.
+   `assets/icon.svg` (or reuses the existing one), fetches/verifies the pinned
+   WebView2 SDK (`scripts/webview2.mjs`), builds `build/LiltBackend.exe` as a
+   Node single-executable application (stamped with version info/icon, blob
+   injected with `postject`), then compiles `src/desktop/*.cs` with the .NET
+   Framework C# compiler into a `winexe` host with the backend and WebView2 DLLs
+   embedded as resources, stamps the host with `rcedit`, and writes
+   `dist/Lilt.exe`, `dist/SHA256SUMS.txt`, `dist/LICENSE.txt` and
+   `dist/THIRD-PARTY-NOTICES.txt`. Use `--skip-icon` to skip the browser/icon
+   step; both `--skip-icon` and a failed browser render reuse an existing
+   `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v1.6.0`.
+   source repo, e.g. `git tag v2.0.0`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v1.6.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt` and
-   `dist/LICENSE.txt`.
+   release `v2.0.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
+   `dist/LICENSE.txt` and `dist/THIRD-PARTY-NOTICES.txt`.
 
-The packaged `dist/Lilt.exe` is a full Node 24 runtime plus the minified bundle
-(about 90 MB, mostly Node). It needs no install and no Node on the target machine.
+The packaged `dist/Lilt.exe` is a small C# desktop host with an embedded Node 24
+backend (single-executable SEA, about 87 MB) and the WebView2 SDK loader, about
+88 MB in total. It needs no install, no Node and no administrator rights on the
+target machine; it uses the .NET Framework and Edge WebView2 Runtime included
+with Windows 10/11 and extracts its runtime files to
+`%LOCALAPPDATA%\Lilt\app\<version>` on first launch.
 
 To hand over a source archive, use `git archive --format=zip -o ..\lilt-source.zip HEAD`
 or otherwise include only tracked files. Don't zip the working folder directly:
@@ -156,6 +197,48 @@ megabytes.
                                                                DashboardServer
                                                             127.0.0.1:43820 (HTML/JS/CSS + JSON API)
 ```
+
+**Desktop shell (`src/desktop/`).** The shipped `Lilt.exe` is a native Windows
+host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
+`winexe`, so there is no console subsystem).
+- `Program.cs` takes a per-user single-instance mutex (`Local\LiltDesktopApp`).
+  A second launch signals the running instance's show event (`--quit` signals
+  its quit event) and exits. It extracts the embedded files on first run to
+  `%LOCALAPPDATA%\Lilt\app\<version>` (`LiltBackend.exe`,
+  `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`,
+  `WebView2Loader.dll`), skips files whose size already matches, removes older
+  version folders, then hooks `AssemblyResolve` and
+  `CoreWebView2Environment.SetLoaderDllFolderPath` so the WebView2 assemblies
+  load from there. The manifest declares `asInvoker` (no UAC prompt) and
+  per-monitor DPI awareness.
+- `LiltApplication.cs` owns the tray icon and lifetime. `PortChooser` uses
+  `LILT_PORT` when set, otherwise 43820 or the next free port
+  (`PortChooser.DefaultPort`..+40). `BackendService` starts
+  `LiltBackend.exe --no-open` with `CreateNoWindow`, redirected pipes (drained
+  and kept as a short tail for error dialogs) and `LILT_PORT`,
+  `LILT_NO_OPEN=1`, `LILT_PARENT_PID`, then polls `/api/health` for up to 20 s.
+  The tray menu has **Open Lilt**, **Pause/Resume Discord presence**
+  (`POST /api/presence/pause`), **Reconnect Discord**
+  (`POST /api/discord/reconnect`), **Open in browser**, **Start with Windows**
+  (per-user `HKCU\...\Run` value `"<exe>" --tray`, no admin), and **Quit Lilt**.
+  `--tray`/`--minimized`/`--no-open`/`LILT_NO_OPEN=1` start hidden (the
+  WebView2 window is created lazily on first Open), `--browser` opens the
+  default browser and stays in the tray. Quit posts `/api/app/quit`, waits up
+  to 6 s for the backend to exit, and only then kills it. The host also
+  watches the backend's `Exited` event (balloon + restart on next Open),
+  handles Windows shutdown/logoff (`SessionEnding`, `CloseReason.WindowsShutDown`)
+  by stopping the backend first, and appends small diagnostics to `host.log`.
+- `BrowserWindow.cs` is the actual window: WebView2 docked in a dark form with
+  the Lilt icon and title, sized to 1180x860 (clamped to the work area), using
+  `%LOCALAPPDATA%\Lilt\WebView2` as the WebView2 user-data folder. Closing the
+  window (`CloseReason.UserClosing`) cancels, hides and shows a one-time tray
+  balloon; only an explicit quit or Windows shutdown closes it. Links that ask
+  for a new window or leave the local origin are cancelled and opened in the
+  default browser. If the WebView2 Runtime is missing or initialization fails,
+  `LiltApplication` falls back to opening the dashboard in the default browser
+  (the tray keeps working) and explains how to install the runtime.
+- `HostSupport.cs` holds the tiny HTTP client, port chooser, registry startup
+  helper, `host.log` writer and `BackendService`.
 
 1. **Local playback** (`src/local/smtc.ts`, `src/local/player.ts`)
    - `smtc.ts` holds the embedded PowerShell scripts and turns their JSON lines
@@ -394,7 +477,16 @@ megabytes.
      the lyric and Discord progress bar jump immediately without waiting for the
      next SMTC sample.
    - **Local data:** `POST /api/data/reset` takes `{ "scope": "statistics" | "logs" | "everything" }`
-     (validated by `LiltApp.resetLocalData`) and returns the fresh state.
+     (validated by `LiltApp.resetLocalData`) and returns the fresh state. Clear
+     logs also removes the desktop host's `host.log`/`host.log.old`.
+   - **Desktop control:** `POST /api/presence/pause` takes `{ "paused": boolean }`
+     and is the tray's runtime-only Pause/Resume Discord presence switch. It is
+     never saved; it makes `computeDesired` clear the activity and appears as
+     `presence.paused` in state and a `Paused` diagnostic. `POST /api/app/quit`
+     calls `LiltApp.requestQuit`, which schedules `onQuitRequested` (wired in
+     `main.ts` to the same clean shutdown as Ctrl+C) after replying `{ "ok": true }`.
+     `main.ts` also polls `LILT_PARENT_PID` when it was launched by the desktop
+     host and shuts down cleanly if that window disappears (even on a crash).
 
 ### Data folder
 
@@ -404,7 +496,15 @@ megabytes.
 | `statistics.db` | Optional local listening statistics: SQLite schema 1 (`plays` rows with track/artist keys, title, artist, album, duration, start/end time, listened ms and a completed flag). Written continuously, so it survives crashes, restarts and replacing `Lilt.exe`. Off means no new rows; `statistics` in the config holds the switch. Never uploaded. Delete while Lilt is stopped (or use Clear statistics) to reset. |
 | `data-version.json` | `{ "statisticsSchema": 1 }` — a small marker of the data format written for future upgrades. A newer `statistics.db` schema (from a newer Lilt) is reported in Diagnostics and left untouched instead of being overwritten. |
 | `lilt.log` | Local plain-text diagnostic log; rotates to `lilt.log.old` past 512 KB. It records startup messages, the songs Lilt sees (`Now playing: artist — title`), play/pause, lookup results and settings changes, so it can amount to a local listening history. The dashboard's Diagnostics card shows the newest lines. It is never uploaded and can be deleted while Lilt is stopped (or emptied with Clear logs). |
+| `host.log` | Small desktop-window log (`host.log.old` past 256 KB): launch flags, chosen port, background-service start/exit, WebView2 fallback and tray actions. Written by the C# host; removed by Clear logs and never uploaded. |
 | `secrets.json` | **No longer used.** Lilt 1.0 stored Spotify tokens here; `Store` deletes any leftover file on launch. |
+
+The desktop host also uses `%LOCALAPPDATA%\Lilt` as a disposable application
+cache: `app\<version>\` holds the extracted backend and WebView2 DLLs (old
+version folders are removed on the next launch) and `WebView2\` is the WebView2
+browser profile. Deleting it while Lilt is stopped is safe; the next launch
+extracts the files again. User data stays in `%APPDATA%\Lilt` (or
+`LILT_DATA_DIR`).
 
 ### Dashboard API
 
@@ -412,19 +512,22 @@ megabytes.
 | --- | --- |
 | `GET /` | Dashboard page. |
 | `GET /api/health` | Identity check: `{ "app": "lilt", "version": "..." }`. Used when the dashboard port is already taken. |
-| `GET /api/state` | Full dashboard state (`version`, `dataDir`, `logPath`, `statisticsPath`, `config`, `spotify: { detected, error }`, `discord`, `presence` including `minIntervalMs`, `nextAllowedAt` and `artworkDeferred`, `absence`, `nowPlaying` with the resolved track URL, `discordPreviews[cardLayout][statusDisplay]` for all six combinations, `statistics` from `statistics.db` and `diagnostics` checks plus the newest log lines). Never includes secrets. |
+| `GET /api/state` | Full dashboard state (`version`, `dataDir`, `logPath`, `statisticsPath`, `config`, `spotify: { detected, error }`, `discord`, `presence` including `minIntervalMs`, `nextAllowedAt`, `artworkDeferred` and `paused`, `absence`, `nowPlaying` with the resolved track URL, `discordPreviews[cardLayout][statusDisplay]` for all six combinations, `statistics` from `statistics.db` and `diagnostics` checks plus the newest log lines). Never includes secrets. |
 | `POST /api/config` | Validate and apply a partial settings patch; reconnect Discord when its ID changes and toggle statistics recording when `statistics` changes. |
 | `POST /api/playback/seek` | Jump to `positionMs` in the current track; returns the updated state. |
 | `POST /api/data/reset` | `{ "scope": "statistics" \| "logs" \| "everything" }`: clear saved plays, empty the log, or both plus default settings; returns the updated state. |
 | `POST /api/presence/test` | Show a "listening to Lilt" test activity for 8 s. |
-| `POST /api/discord/reconnect` | Drop and re-open the Discord pipe. |
+| `POST /api/presence/pause` | `{ "paused": boolean }`: runtime-only tray switch that clears/restores Discord presence without stopping Lilt or touching settings. Returns the updated state. |
+| `POST /api/discord/reconnect` | Drop and re-open the Discord pipe (tray item and dashboard button). |
+| `POST /api/app/quit` | Ask the background service to shut down cleanly (statistics flushed, Discord activity cleared, server stopped, log closed). Used by the desktop tray's Quit Lilt; replies `{ "ok": true }` first. |
 
 ## Source map
 
 | Path | What it does |
 | --- | --- |
-| `src/main.ts` | Entry point: data folder, logger, bundles the UI files as text, starts `LiltApp`, opens the browser, probes a busy port to tell a running Lilt from another program (opening it only when Lilt answers, otherwise exiting with `LILT_PORT` guidance) and handles shutdown. |
-| `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric, artwork and Spotify page loading/hold/retry rules, computes the six dashboard previews (live or example, with the resolved track page), feeds playback samples to statistics, builds diagnostics, defers artwork-only updates, validates seeks/optimistic updates, resets local data and exposes the backend methods. |
+| `src/main.ts` | Background service entry point: data folder, logger, bundles the UI files as text, starts `LiltApp` (with `onQuitRequested` wired to a clean shutdown), opens the browser in dev mode, probes a busy port to tell a running Lilt from another program, watches `LILT_PARENT_PID` when launched by the desktop host, and handles Ctrl+C/SIGTERM. |
+| `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state, the 100 ms presence tick, lyric, artwork and Spotify page loading/hold/retry rules, computes the six dashboard previews (live or example, with the resolved track page), feeds playback samples to statistics, builds diagnostics, defers artwork-only updates, validates seeks/optimistic updates, resets local data, toggles the runtime presence pause, and exposes the backend methods (including `requestQuit`). |
+| `src/parent.ts` | `isProcessAlive(pid)`: process-existence check used by the background service to notice its desktop window is gone (`process.kill(pid, 0)`). |
 | `src/local/smtc.ts` | Embedded PowerShell SMTC polling and one-shot seek scripts, JSON line parsers (`parseSmtcLine`, `parseSmtcSeekLine`), sample → `PlayerUpdate` mapping (`updateFromSample`), initial Spotify search URL builder. |
 | `src/local/player.ts` | `SmtcProcess` (polling helper spawn/restart, active-seek cancellation, one-shot seek), `LocalPlayer` (transport-delay stamping, status, seek delegation), `PlaybackSource` interface for tests. |
 | `src/artwork.ts` | Deezer + iTunes Search API lookup, strict `pickDeezerArtwork`/`pickArtwork` matchers (their `titleMatchTier`/`artistMatches` helpers are shared with the Spotify page lookup), `ArtworkService` LRU cache. |
@@ -444,7 +547,13 @@ megabytes.
 | `src/presence/planner.ts` | Lyric units, line joining, look-ahead block planning (beam search over Discord's update window and four-second gap, one-line text limit) and `LyricGrouper` cache. |
 | `src/presence/publisher.ts` | Rate-limited (five per 20.1 s, four-second minimum spacing via `earliestAllowedSendAt`), deduping, latest-wins activity publisher (safety net for the planner) and recent-send history. |
 | `src/presence/discord.ts` | Discord IPC client: framing, pipe discovery, handshake, reconnect. |
-| `src/server/server.ts` | HTTP server, routing (including `/api/data/reset`), validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt` for busy-port checks. |
+| `src/server/server.ts` | HTTP server, routing (including `/api/data/reset`, `/api/presence/pause` and `/api/app/quit`), validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt` for busy-port checks. |
+| `src/desktop/Program.cs` | Desktop entry point (`winexe`): `--quit`, single-instance mutex and show/quit events, extraction of embedded backend/WebView2 files to `%LOCALAPPDATA%\Lilt\app\<version>`, old-version cleanup, `AssemblyResolve` and `SetLoaderDllFolderPath` setup. |
+| `src/desktop/LiltApplication.cs` | Tray icon and application lifetime: port choice, backend launch/health wait/restart, tray menu (Open Lilt, Pause/Resume Discord presence, Reconnect Discord, Open in browser, Start with Windows, Quit Lilt), `--tray`/`--browser`, close-to-tray balloon, WebView2 fallback to the browser, session-ending cleanup. |
+| `src/desktop/BrowserWindow.cs` | WebView2 window: dark WinForms form with the Lilt icon/title, lazy WebView2 environment in `%LOCALAPPDATA%\Lilt\WebView2`, external links opened in the default browser, and close (UserClosing) hiding to the tray instead of quitting. |
+| `src/desktop/HostSupport.cs` | Desktop helpers: `HostLog` (`host.log`), localhost `Http` client, `PortChooser`, per-user `StartupRegistry`, `BackendService` (hidden child, output tail, health polling, clean `/api/app/quit` stop with kill only as fallback). |
+| `src/desktop/app.manifest` | `asInvoker` (no admin/UAC), Windows 10/11 compatibility and per-monitor DPI awareness. |
+| `THIRD-PARTY-NOTICES.txt` | Microsoft WebView2 SDK licence/notice (also rebuilt into `dist/` by the packager). |
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
@@ -452,8 +561,9 @@ megabytes.
 | `assets/icon.svg` | App icon / logo source. |
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |
-| `scripts/package.mjs` | Produces `dist/Lilt.exe` and checksums. |
-| `test/*.test.ts` | Unit + integration tests (`dashboard.test.ts` checks the tab markup, every `byId` target exists once, and the tab/hash/keyboard wiring stays in place; `app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump, previews, statusDisplay persistence, Spotify page resolution, statistics recording/toggling, diagnostics and the three reset scopes; `stats.test.ts` covers play counting, checkpoints, pause/restart rules, crash recovery, day rollover, clear/repair and newer-schema protection; `diagnostics.test.ts` covers every check tone and wording; `log.test.ts` covers the ring, seeding, rotation and clear; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window and four-second gap; `publisher.test.ts` covers both limits and timer behaviour; `spotifyLink.test.ts` covers the Deezer match, BiniLink fallbacks and service caching; `rateLimit.test.ts` simulates mid-song artwork arrivals through the real grouper, publisher and activity builder to prove deferral causes no lyric wait, spacing or window overflow). |
+| `scripts/webview2.mjs` | Build-time helper: downloads the pinned `Microsoft.Web.WebView2` NuGet package, verifies its SHA-256 and extracts the managed DLLs, x64 loader and licence/notice texts into `build/webview2` (cached; never a runtime download). |
+| `scripts/package.mjs` | Produces the desktop app: bundles, builds the stamped backend SEA, fetches WebView2, compiles and stamps the C# host, embeds backend + WebView2 resources, and writes `dist/Lilt.exe`, checksums, licence and third-party notices. |
+| `test/*.test.ts` | Unit + integration tests (`desktop.test.ts` guards the `asInvoker` manifest, windowless host build, embedded resources, tray menu, close-to-tray/clean-quit lifecycle and parent watch; `dashboard.test.ts` checks the tab markup, every `byId` target exists once, and the tab/hash/keyboard wiring stays in place; `app.test.ts` drives the full flow through HTTP with a fake playback source, including seek validation/failure/optimistic jump, previews, statusDisplay persistence, Spotify page resolution, statistics recording/toggling, diagnostics and the three reset scopes; `stats.test.ts` covers play counting, checkpoints, pause/restart rules, crash recovery, day rollover, clear/repair and newer-schema protection; `diagnostics.test.ts` covers every check tone and wording; `log.test.ts` covers the ring, seeding, rotation and clear; `playback.test.ts` covers SMTC parsing, `LocalPlayer` and `SmtcProcess`, including the one-shot seek helper; `planner.test.ts` simulates slow and fast lyrics against the update window and four-second gap; `publisher.test.ts` covers both limits and timer behaviour; `spotifyLink.test.ts` covers the Deezer match, BiniLink fallbacks and service caching; `rateLimit.test.ts` simulates mid-song artwork arrivals through the real grouper, publisher and activity builder to prove deferral causes no lyric wait, spacing or window overflow). |
 | `docs/` | Screenshots used by the public README and guide. |
 
 ## Design notes
@@ -461,10 +571,21 @@ megabytes.
 - **TypeScript that runs directly.** No build step is needed for development:
   Node 24 strips types natively, so the code sticks to erasable syntax (no enums,
   no parameter properties, explicit `.ts` imports, `import type` for types).
+- **Desktop app, not Electron.** `dist/Lilt.exe` is a small native C# WinForms
+  host around the existing Node background service, showing the same dashboard
+  in the Microsoft Edge WebView2 Runtime that Windows 10/11 already provide.
+  Nothing Chromium-sized is bundled: the exe is about 88 MB, mostly the Node
+  runtime. It has its own window, taskbar icon and tray icon, no console and no
+  administrator rights; WebView2 is used only for the local dashboard, and if
+  the runtime is missing Lilt falls back to the default browser. The browser
+  dashboard is still supported for development (`npm start`) and through the
+  tray's **Open in browser** / `--browser`.
 - **Zero runtime dependencies.** Everything (HTTP server, SMTC helper launcher,
   LRC parsing, Discord IPC, logging, local SQLite statistics through
-  `node:sqlite`) uses Node built-ins and Windows PowerShell. Dev dependencies
-  are only the bundler, packager, type definitions and `typescript`.
+  `node:sqlite`) uses Node built-ins and Windows PowerShell. The only embedded
+  third-party pieces are Microsoft's WebView2 SDK loader DLLs (see
+  `THIRD-PARTY-NOTICES.txt`). Dev dependencies are only the bundler, packager,
+  type definitions and `typescript`.
 - **Assets as text.** `src/main.ts` imports the HTML, CSS, dashboard script and
   logo as strings (esbuild `text` loader). `server.ts` just serves the
   `DashboardAssets` it is given, which keeps it testable under plain Node and
@@ -538,7 +659,16 @@ identifiers:
 
 Lilt never contacts `spotify.com`, `accounts.spotify.com` or any Lilt server;
 Spotify page URLs are only opened in the browser (or followed by Discord) when
-you click a link or button.
+you click a link or button. The desktop window's WebView2 runtime loads the
+dashboard from `127.0.0.1` only; the WebView2 SDK is downloaded from NuGet at
+build time, not by the app. External links clicked in the dashboard open in
+the default browser.
+
+## Third-party notices
+
+Lilt embeds the Microsoft WebView2 SDK managed assemblies and `WebView2Loader.dll`
+(version 1.0.4443.33) to host its window. Their licence and notice are in
+[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) and `dist/THIRD-PARTY-NOTICES.txt`.
 
 ## About
 
@@ -549,4 +679,6 @@ project: its own design, code and feature set.
 ## License
 
 Proprietary freeware. Copyright (c) 2026 ady. All rights reserved. See
-[`LICENSE`](LICENSE). The public repository contains no source code.
+[`LICENSE`](LICENSE). Third-party components bundled with the desktop window
+are covered by [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt). The public
+repository contains no source code.

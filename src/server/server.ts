@@ -54,6 +54,8 @@ export interface DashboardBackend {
   testPresence(): void;
   seekPlayback(input: unknown): void | Promise<void>;
   resetLocalData(input: unknown): void;
+  setPresencePaused(input: unknown): void;
+  requestQuit(): void;
 }
 
 export interface DashboardServerOptions {
@@ -74,6 +76,8 @@ const POST_ENDPOINTS = new Set([
   '/api/presence/test',
   '/api/playback/seek',
   '/api/data/reset',
+  '/api/presence/pause',
+  '/api/app/quit',
 ]);
 
 const DASHBOARD_HEADERS = {
@@ -240,6 +244,16 @@ export class DashboardServer {
           this.sendJson(response, 200, this.backend.getState());
           return;
         }
+        case '/api/presence/pause': {
+          const body = await this.readJsonRequest(request, 'Send whether presence is paused as JSON.');
+          this.backend.setPresencePaused(body);
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        }
+        case '/api/app/quit':
+          this.backend.requestQuit();
+          this.sendJson(response, 200, { ok: true });
+          return;
         default:
           this.sendJson(response, 404, { error: 'Unknown API endpoint.' });
       }

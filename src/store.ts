@@ -25,6 +25,7 @@ export class Store {
   readonly dir: string;
   readonly configPath: string;
   readonly logPath: string;
+  readonly hostLogPath: string;
   readonly statsPath: string;
   readonly dataVersionPath: string;
 
@@ -32,6 +33,7 @@ export class Store {
     this.dir = dir;
     this.configPath = join(dir, 'config.json');
     this.logPath = join(dir, 'lilt.log');
+    this.hostLogPath = join(dir, 'host.log');
     this.statsPath = join(dir, 'statistics.db');
     this.dataVersionPath = join(dir, 'data-version.json');
     mkdirSync(dir, { recursive: true });
@@ -55,6 +57,17 @@ export class Store {
 
   saveConfig(config: AppConfig): void {
     this.writeJson(this.configPath, config, 0o644);
+  }
+
+  /** Best-effort removal of the desktop window's own log (used by Clear logs). */
+  clearHostLog(): void {
+    for (const name of ['host.log', 'host.log.old']) {
+      try {
+        rmSync(join(this.dir, name), { force: true });
+      } catch {
+        // If the desktop host is writing at this moment the file stays; it is tiny.
+      }
+    }
   }
 
   /**

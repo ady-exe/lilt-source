@@ -685,6 +685,8 @@
 
     if (!discord.configured) {
       text = 'Add a Discord Application ID to go live';
+    } else if (presence.paused) {
+      text = 'Discord presence paused from the tray icon';
     } else if (!discord.connected) {
       if (discord.error) {
         var missing = discord.error.toLowerCase().indexOf('not found') !== -1;

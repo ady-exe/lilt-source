@@ -2,6 +2,7 @@ import logoSvg from '../assets/icon.svg';
 import { LiltApp, resolveDashboardPort } from './app.ts';
 import { Logger } from './log.ts';
 import { openInBrowser } from './open.ts';
+import { isProcessAlive } from './parent.ts';
 import { probeRunningLilt } from './server/server.ts';
 import { Store } from './store.ts';
 import dashboardCss from './ui/dashboard.css';
@@ -34,14 +35,33 @@ async function main(): Promise<void> {
   const store = new Store();
   const logger = new Logger(store.logPath);
 
+  let app: LiltApp | null = null;
+  let stopping = false;
+  const shutdown = (exitCode = 0): void => {
+    if (stopping) return;
+    stopping = true;
+    const finish = (): void => process.exit(exitCode);
+    if (!app) {
+      finish();
+      return;
+    }
+    void app.stop().finally(finish);
+  };
+
   process.on('unhandledRejection', (reason) => {
     logger.error('Unexpected error', reason instanceof Error ? reason : String(reason));
   });
 
-  const app = new LiltApp({ store, log: logger, assets: DASHBOARD_ASSETS });
+  const instance = new LiltApp({
+    store,
+    log: logger,
+    assets: DASHBOARD_ASSETS,
+    onQuitRequested: () => shutdown(0),
+  });
+  app = instance;
 
   try {
-    await app.start();
+    await instance.start();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
       const port = resolveDashboardPort();
@@ -65,18 +85,26 @@ async function main(): Promise<void> {
     return;
   }
 
-  printBanner(app.dashboardUrl, store.dir);
-  if (shouldOpenBrowser()) openInBrowser(app.dashboardUrl);
+  printBanner(instance.dashboardUrl, store.dir);
+  if (shouldOpenBrowser()) openInBrowser(instance.dashboardUrl);
 
-  let stopping = false;
-  const shutdown = (): void => {
-    if (stopping) return;
-    stopping = true;
-    void app.stop().finally(() => process.exit(0));
-  };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-  process.on('SIGBREAK', shutdown);
+  // The desktop window launches this process as a child and passes its PID.
+  // If that window disappears (even a crash), finish cleanly instead of
+  // lingering in the background with no tray icon to reach it.
+  const parentPid = Number(process.env.LILT_PARENT_PID);
+  if (Number.isInteger(parentPid) && parentPid > 0) {
+    const parentTimer = setInterval(() => {
+      if (!isProcessAlive(parentPid)) {
+        logger.info('The Lilt window closed; stopping the background service.');
+        shutdown(0);
+      }
+    }, 1500);
+    parentTimer.unref?.();
+  }
+
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+  process.on('SIGBREAK', () => shutdown(0));
 }
 
 void main();

@@ -84,6 +84,8 @@ export interface LiltAppOptions {
   nowEpoch?: () => number;
   /** Where playback samples come from. Defaults to the Windows SMTC helper. */
   playbackSource?: PlaybackSource;
+  /** Called (on the next turn) after the desktop app asks Lilt to quit. */
+  onQuitRequested?: () => void;
 }
 
 type DesiredUpdate = { kind: 'set'; value: ActivityResult | null } | { kind: 'hold' };
@@ -106,7 +108,7 @@ export interface DashboardState {
     error: string | null;
     rpcError: string | null;
   };
-  presence: PublisherStatus & { testActive: boolean; artworkDeferred: boolean };
+  presence: PublisherStatus & { testActive: boolean; artworkDeferred: boolean; paused: boolean };
   absence: 'nothing' | 'ad' | null;
   nowPlaying: {
     track: Track;
@@ -134,6 +136,7 @@ export class LiltApp {
   private readonly fetchImpl: typeof fetch;
   private readonly nowMono: () => number;
   private readonly nowEpoch: () => number;
+  private readonly onQuitRequested: (() => void) | null;
 
   private readonly player: LocalPlayer;
   private readonly artwork: ArtworkService;
@@ -168,6 +171,8 @@ export class LiltApp {
   /** The newest activity handed to the publisher, for detecting cosmetic edits. */
   private lastPresence: ActivityResult | null = null;
   private artworkDeferred = false;
+  /** Runtime-only switch from the tray menu: stop sending anything to Discord. */
+  private presencePaused = false;
 
   private started = false;
   private tickTimer: NodeJS.Timeout | null = null;
@@ -178,6 +183,7 @@ export class LiltApp {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.nowMono = options.nowMonotonic ?? (() => performance.now());
     this.nowEpoch = options.nowEpoch ?? (() => Date.now());
+    this.onQuitRequested = options.onQuitRequested ?? null;
     this.config = options.store.loadConfig();
 
     this.lyrics = new LyricsService(lrclibFetcher({ fetchImpl: this.fetchImpl }), this.log);
@@ -212,6 +218,8 @@ export class LiltApp {
         testPresence: () => this.testPresence(),
         seekPlayback: (input) => this.seekPlayback(input),
         resetLocalData: (input) => this.resetLocalData(input),
+        setPresencePaused: (input) => this.setPresencePaused(input),
+        requestQuit: () => this.requestQuit(),
       },
       { port: options.port ?? resolveDashboardPort(), log: this.log, assets: options.assets },
     );
@@ -334,6 +342,7 @@ export class LiltApp {
 
     if (scope === 'logs' || scope === 'everything') {
       this.log.clear?.();
+      this.store.clearHostLog();
     }
 
     if (scope === 'everything') {
@@ -379,6 +388,28 @@ export class LiltApp {
     }
     this.testUntilEpoch = this.nowEpoch() + TEST_PRESENCE_MS;
     this.tick();
+  }
+
+  /** Pause or resume sending anything to Discord (runtime only, not saved). */
+  private setPresencePaused(input: unknown): void {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new UserError('Send whether presence is paused as a JSON object.');
+    }
+    const paused = (input as Record<string, unknown>).paused;
+    if (typeof paused !== 'boolean') {
+      throw new UserError('Presence pause must be true or false.');
+    }
+    if (paused === this.presencePaused) return;
+    this.presencePaused = paused;
+    this.log.info(paused ? 'Discord presence paused from the desktop tray.' : 'Discord presence resumed from the desktop tray.');
+    this.tick();
+  }
+
+  /** Ask the app to shut down cleanly; the caller (main.ts) owns process exit. */
+  private requestQuit(): void {
+    this.log.info('Quit requested from the desktop app.');
+    const onQuitRequested = this.onQuitRequested;
+    if (onQuitRequested) setImmediate(onQuitRequested);
   }
 
   private async seekPlayback(input: unknown): Promise<void> {
@@ -694,6 +725,7 @@ export class LiltApp {
     const nowEpoch = this.nowEpoch();
 
     if (!this.config.discordClientId) return { kind: 'set', value: null };
+    if (this.presencePaused) return { kind: 'set', value: null };
 
     if (nowEpoch < this.testUntilEpoch) {
       return { kind: 'set', value: buildTestActivity(this.config.statusDisplay) };
@@ -840,6 +872,7 @@ export class LiltApp {
       ...this.publisher.getStatus(),
       testActive: nowEpoch < this.testUntilEpoch,
       artworkDeferred: this.artworkDeferred,
+      paused: this.presencePaused,
     };
     const diagnostics = buildDiagnostics({
       now: nowEpoch,

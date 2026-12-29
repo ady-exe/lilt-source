@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG } from '../src/config.ts';
 import type { PlaybackSource, PlaybackSourceHandlers } from '../src/local/player.ts';
 import type { SmtcSample } from '../src/local/smtc.ts';
 import { Logger, silentLog } from '../src/log.ts';
+import { isProcessAlive } from '../src/parent.ts';
 import { probeRunningLilt } from '../src/server/server.ts';
 import { localDateKey } from '../src/stats.ts';
 import { Store } from '../src/store.ts';
@@ -208,6 +209,7 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
   assert.equal(initial.presence.minIntervalMs, 4000);
   assert.equal(initial.presence.pending, false);
   assert.equal(initial.presence.artworkDeferred, false);
+  assert.equal(initial.presence.paused, false);
   assert.equal('redirectUri' in initial, false);
 
   // Statistics start enabled by default: a working but empty local database.
@@ -1004,6 +1006,90 @@ test('LiltApp opens statistics only when it starts, so a second launch never tou
   });
   assert.equal(existsSync(store.statsPath), true, 'starting Lilt opens the statistics database');
   assert.deepEqual(JSON.parse(readFileSync(store.dataVersionPath, 'utf8')), { statisticsSchema: 1 });
+});
+
+test('LiltApp pauses Discord presence from the tray and accepts a clean quit request', async (t: TestContext) => {
+  const tmp = makeTempDir('app-tray');
+  let quitCalls = 0;
+  const { fetchImpl } = makeFetchSpy((url) => {
+    if (url.origin === 'https://lrclib.net') return new Response(null, { status: 404 });
+    if (url.origin === 'https://api.deezer.com') return jsonResponse({ data: [] });
+    if (url.origin === 'https://itunes.apple.com') return jsonResponse({ results: [] });
+    throw new Error(`Unexpected request: ${url.href}`);
+  });
+  const store = new Store(tmp.dir);
+  const logger = new Logger(store.logPath, true);
+  const source = new FakePlaybackSource();
+  const app = new LiltApp({
+    store,
+    log: logger,
+    assets: ASSETS,
+    port: 0,
+    fetchImpl,
+    playbackSource: source,
+    onQuitRequested: () => {
+      quitCalls++;
+    },
+  });
+  await app.start();
+  t.after(async () => {
+    await app.stop();
+    tmp.cleanup();
+  });
+  const base = app.dashboardUrl;
+  const getState = async (): Promise<DashboardState> => (await (await fetch(`${base}/api/state`)).json()) as DashboardState;
+
+  // --- Presence pause toggle -------------------------------------------------
+  assert.equal((await getState()).presence.paused, false);
+  const pauseResponse = await postJson(base, '/api/presence/pause', { paused: true });
+  assert.equal(pauseResponse.status, 200);
+  let state = (await pauseResponse.json()) as DashboardState;
+  assert.equal(state.presence.paused, true);
+  assert.equal(state.config.statistics, true, 'pausing presence does not touch saved settings');
+  assert.equal((await getState()).presence.paused, true);
+  assert.equal(logger.recent(1)[0]?.message, 'Discord presence paused from the desktop tray.');
+
+  const resumeResponse = await postJson(base, '/api/presence/pause', { paused: false });
+  assert.equal(resumeResponse.status, 200);
+  state = (await resumeResponse.json()) as DashboardState;
+  assert.equal(state.presence.paused, false);
+  assert.equal(logger.recent(1)[0]?.message, 'Discord presence resumed from the desktop tray.');
+
+  const badPause = await postJson(base, '/api/presence/pause', { paused: 'yes' });
+  assert.equal(badPause.status, 400);
+  assert.match(await errorFrom(badPause), /true or false/);
+  const missingPause = await postJson(base, '/api/presence/pause', {});
+  assert.equal(missingPause.status, 400);
+  assert.match(await errorFrom(missingPause), /true or false/);
+  const arrayPause = await postJson(base, '/api/presence/pause', []);
+  assert.equal(arrayPause.status, 400);
+  assert.match(await errorFrom(arrayPause), /JSON object/);
+  assert.equal((await fetch(`${base}/api/presence/pause`)).status, 405);
+  const wrongTypePause = await fetch(`${base}/api/presence/pause`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'paused=true',
+  });
+  assert.equal(wrongTypePause.status, 400);
+  assert.match(await errorFrom(wrongTypePause), /JSON/);
+
+  // --- Clean quit request ----------------------------------------------------
+  assert.equal((await fetch(`${base}/api/app/quit`)).status, 405);
+  const quitResponse = await fetch(`${base}/api/app/quit`, { method: 'POST' });
+  assert.equal(quitResponse.status, 200);
+  assert.deepEqual(await quitResponse.json(), { ok: true });
+  await waitFor(() => quitCalls === 1, 'quit callback runs on the next turn');
+  assert.equal(logger.recent(1)[0]?.message, 'Quit requested from the desktop app.');
+  // The callback owns stopping; this spy leaves the server up so the state is still readable.
+  assert.equal((await getState()).version, 'dev');
+});
+
+test('isProcessAlive recognises the current process and rejects invalid ids', () => {
+  assert.equal(isProcessAlive(process.pid), true);
+  assert.equal(isProcessAlive(0), false);
+  assert.equal(isProcessAlive(-10), false);
+  assert.equal(isProcessAlive(1.5), false);
+  assert.equal(isProcessAlive(Number.NaN), false);
 });
 
 test('probeRunningLilt only trusts a service that identifies itself as Lilt', async (t) => {
