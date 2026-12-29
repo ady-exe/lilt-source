@@ -194,7 +194,8 @@ async function main() {
   const hash = createHash('sha256').update(readFileSync(exePath)).digest('hex');
   writeFileSync(join(distDir, 'SHA256SUMS.txt'), `${hash}  Lilt.exe\n`, 'utf8');
   const licensePath = resolve(root, 'LICENSE');
-  if (existsSync(licensePath)) copyFileSync(licensePath, join(distDir, 'LICENSE.txt'));
+  if (!existsSync(licensePath)) throw new Error('LICENSE is missing; it is copied to dist/LICENSE.txt by the packager.');
+  copyFileSync(licensePath, join(distDir, 'LICENSE.txt'));
   const notices = [
     'THIRD-PARTY NOTICES',
     '===================',

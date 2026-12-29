@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import test, { type TestContext } from 'node:test';
 import { silentLog } from '../src/log.ts';
-import { DiscordIpc, decodeFrames, encodeFrame, makeTestPipePrefix, type DecodedFrame } from '../src/presence/discord.ts';
+import { DiscordIpc, decodeFrames, encodeFrame, type DecodedFrame } from '../src/presence/discord.ts';
 import type { DiscordStatus } from '../src/types.ts';
-import { sleep, waitFor } from './helpers.ts';
+import { makeTestPipePrefix, sleep, waitFor } from './helpers.ts';
 
 const CLIENT_ID = '123456789012345678';
 const OP_HANDSHAKE = 0;

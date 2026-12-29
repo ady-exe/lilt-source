@@ -38,9 +38,7 @@ export interface ActivityPayload {
   type: 2;
   details: string;
   state: string;
-  /**
-   * 0 = app name, 1 = state, 2 = details. See STATUS_DISPLAY_TYPE above.
-   */
+  /** 0 = app name, 1 = state, 2 = details. See statusDisplayType() above. */
   status_display_type: 0 | 1 | 2;
   assets?: {
     large_image: string;

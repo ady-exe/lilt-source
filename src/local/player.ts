@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { Log } from '../log.ts';
 import type { PlaybackAction, PlaybackSnapshot, PlayerUpdate, SpotifyStatus } from '../types.ts';
-import { NativeMediaProcess } from './media.ts';
+import { HELPER_STOPPED_MESSAGE, NativeMediaProcess } from './media.ts';
 import {
   parseSmtcActionLine,
   parseSmtcLine,
@@ -74,8 +74,6 @@ export function smtcCommand(
 export function smtcSeekCommand(positionMs: number): { command: string; args: string[] } {
   return encodedPowerShellCommand(smtcSeekScript(positionMs));
 }
-
-const HELPER_STOPPED_MESSAGE = 'Windows media lookup stopped. Restarting…';
 
 /**
  * Runs the PowerShell SMTC helper and turns its JSON lines into samples.
@@ -150,66 +148,11 @@ export class SmtcProcess implements PlaybackSource {
    * even while the polling loop is between samples.
    */
   seek(positionMs: number): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const { command, args } = smtcSeekCommand(positionMs);
-      let child: ChildProcess;
-      try {
-        child = this.spawnImpl(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        this.log?.warn(`Could not start the Windows seek helper: ${detail}`);
-        reject(new Error('Could not reach Spotify to change the song position.'));
-        return;
-      }
-
-      let stdout = '';
-      let settled = false;
-      let timer: NodeJS.Timeout | null = null;
-
-      const finish = (result: SmtcSeekResult | null, failure = 'Spotify could not change the song position.'): void => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        this.activeSeeks.delete(child);
-        if (result?.ok) resolve();
-        else reject(new Error(result ? result.error : failure));
-      };
-
-      this.activeSeeks.set(child, (message) => finish(null, message));
-
-      timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {
-          // The helper is already gone.
-        }
-        finish(null, 'Spotify took too long to change the song position.');
-      }, this.seekTimeoutMs);
-      timer.unref?.();
-
-      child.stdout?.setEncoding('utf8');
-      child.stdout?.on('data', (chunk: string) => {
-        stdout += chunk;
-      });
-      // PowerShell progress noise arrives on stderr; only the JSON line matters.
-      child.stderr?.resume();
-      child.on('error', (error: Error) => {
-        this.log?.warn(`Windows seek helper failed: ${error.message}`);
-        finish(null, 'Could not reach Spotify to change the song position.');
-      });
-      child.on('close', (code: number | null) => {
-        let parsed: SmtcSeekResult | null = null;
-        for (const line of stdout.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          const candidate = parseSmtcSeekLine(trimmed);
-          if (candidate) parsed = candidate;
-        }
-        if (!parsed && code !== 0) {
-          this.log?.warn(`Windows seek helper exited with code ${code ?? 'unknown'}.`);
-        }
-        finish(parsed);
-      });
+    return this.runOneShot(smtcSeekCommand(positionMs), parseSmtcSeekLine, {
+      label: 'seek',
+      spawnFailure: 'Could not reach Spotify to change the song position.',
+      timeoutFailure: 'Spotify took too long to change the song position.',
+      rejectedFailure: 'Spotify could not change the song position.',
     });
   }
 
@@ -218,15 +161,29 @@ export class SmtcProcess implements PlaybackSource {
    * PowerShell helper. The packaged app uses the faster native helper.
    */
   control(action: PlaybackAction): Promise<void> {
+    return this.runOneShot(encodedPowerShellCommand(smtcActionScript(action)), parseSmtcActionLine, {
+      label: 'playback',
+      spawnFailure: 'Could not reach Spotify to control playback.',
+      timeoutFailure: 'Spotify took too long to answer.',
+      rejectedFailure: 'Spotify did not accept that playback command.',
+    });
+  }
+
+  /** Run one of the small PowerShell helpers and wait for its single JSON reply. */
+  private runOneShot(
+    commandInfo: { command: string; args: string[] },
+    parseLine: (line: string) => SmtcSeekResult | null,
+    messages: { label: string; spawnFailure: string; timeoutFailure: string; rejectedFailure: string },
+  ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      const { command, args } = encodedPowerShellCommand(smtcActionScript(action));
+      const { command, args } = commandInfo;
       let child: ChildProcess;
       try {
         child = this.spawnImpl(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        this.log?.warn(`Could not start the Windows playback helper: ${detail}`);
-        reject(new Error('Could not reach Spotify to control playback.'));
+        this.log?.warn(`Could not start the Windows ${messages.label} helper: ${detail}`);
+        reject(new Error(messages.spawnFailure));
         return;
       }
 
@@ -234,7 +191,7 @@ export class SmtcProcess implements PlaybackSource {
       let settled = false;
       let timer: NodeJS.Timeout | null = null;
 
-      const finish = (result: SmtcSeekResult | null, failure = 'Spotify did not accept that playback command.'): void => {
+      const finish = (result: SmtcSeekResult | null, failure = messages.rejectedFailure): void => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
@@ -251,7 +208,7 @@ export class SmtcProcess implements PlaybackSource {
         } catch {
           // The helper is already gone.
         }
-        finish(null, 'Spotify took too long to answer.');
+        finish(null, messages.timeoutFailure);
       }, this.seekTimeoutMs);
       timer.unref?.();
 
@@ -259,21 +216,22 @@ export class SmtcProcess implements PlaybackSource {
       child.stdout?.on('data', (chunk: string) => {
         stdout += chunk;
       });
+      // PowerShell writes progress noise to stderr; only the JSON line matters.
       child.stderr?.resume();
       child.on('error', (error: Error) => {
-        this.log?.warn(`Windows playback helper failed: ${error.message}`);
-        finish(null, 'Could not reach Spotify to control playback.');
+        this.log?.warn(`Windows ${messages.label} helper failed: ${error.message}`);
+        finish(null, messages.spawnFailure);
       });
       child.on('close', (code: number | null) => {
         let parsed: SmtcSeekResult | null = null;
         for (const line of stdout.split(/\r?\n/)) {
           const trimmed = line.trim();
           if (!trimmed) continue;
-          const candidate = parseSmtcActionLine(trimmed);
+          const candidate = parseLine(trimmed);
           if (candidate) parsed = candidate;
         }
         if (!parsed && code !== 0) {
-          this.log?.warn(`Windows playback helper exited with code ${code ?? 'unknown'}.`);
+          this.log?.warn(`Windows ${messages.label} helper exited with code ${code ?? 'unknown'}.`);
         }
         finish(parsed);
       });

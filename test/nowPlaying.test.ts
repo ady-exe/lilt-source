@@ -20,7 +20,6 @@ function track(overrides: Partial<Track> = {}): Track {
     artworkUrl: 'https://img.test/cover.jpg',
     url: 'https://open.spotify.com/track/track-1',
     durationMs: 10_000,
-    isLocal: false,
     ...overrides,
   };
 }

@@ -151,7 +151,7 @@ export class PresencePublisher {
   getStatus(): PublisherStatus {
     const now = this.now();
     const recent = this.sentAt.filter((sent) => now - sent < this.windowMs);
-    const due = this.connected && this.isDue(now);
+    const due = this.connected && this.isDue();
     const allowedAt = earliestAllowedSendAt(
       recent,
       now,
@@ -172,7 +172,7 @@ export class PresencePublisher {
     };
   }
 
-  private isDue(now: number): boolean {
+  private isDue(): boolean {
     if (!this.desired) return this.lastSignature !== null;
     if (this.lastSignature === null || this.desired.signature !== this.lastSignature) return true;
     if (
@@ -191,7 +191,7 @@ export class PresencePublisher {
     const now = this.now();
     this.sentAt = this.sentAt.filter((sent) => now - sent < this.windowMs);
 
-    if (!this.isDue(now)) {
+    if (!this.isDue()) {
       // The newest activity is already on Discord; nothing needs a slot.
       if (this.timer) {
         clearTimeout(this.timer);

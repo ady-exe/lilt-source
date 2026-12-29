@@ -64,3 +64,18 @@ export function makeTempDir(tag = 'test'): { dir: string; cleanup: () => void } 
   const dir = mkdtempSync(join(tmpdir(), `lilt-${tag}-`));
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+/** A throwaway Discord IPC pipe prefix (named pipe on Windows, socket in a temp dir elsewhere). */
+export function makeTestPipePrefix(tag: string): { prefix: string; cleanup: () => void } {
+  const dir = process.platform === 'win32' ? '' : mkdtempSync(join(tmpdir(), 'lilt-ipc-'));
+  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const prefix = process.platform === 'win32'
+    ? `\\\\.\\pipe\\lilt-${tag}-${suffix}-`
+    : join(dir, 'discord-ipc-');
+  return {
+    prefix,
+    cleanup: () => {
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}

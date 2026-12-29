@@ -6,20 +6,8 @@ import test from 'node:test';
 import { LocalPlayer, type PlaybackSource, type PlaybackSourceHandlers } from '../src/local/player.ts';
 import { NativeMediaProcess } from '../src/local/media.ts';
 import { parseSmtcActionLine, parseSmtcLine, smtcActionScript, updateFromSample, type SmtcSample } from '../src/local/smtc.ts';
-import type { PlaybackAction, PlayerUpdate, Track } from '../src/types.ts';
+import type { PlaybackAction, PlayerUpdate } from '../src/types.ts';
 import { waitFor } from './helpers.ts';
-
-const TRACK: Track = {
-  id: 'smtc:Test Artist|Test Song',
-  kind: 'track',
-  title: 'Test Song',
-  artist: 'Test Artist',
-  album: 'Test Album',
-  artworkUrl: '',
-  url: 'https://open.spotify.com/search/Test',
-  durationMs: 200_000,
-  isLocal: false,
-};
 
 function nativeSample(overrides: Partial<SmtcSample> = {}): SmtcSample {
   return {

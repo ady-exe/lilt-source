@@ -1077,7 +1077,7 @@ test('LiltApp pauses Discord presence from the tray and accepts a clean quit req
   assert.equal(quitResponse.status, 200);
   assert.deepEqual(await quitResponse.json(), { ok: true });
   await waitFor(() => quitCalls === 1, 'quit callback runs on the next turn');
-  assert.equal(logger.recent(1)[0]?.message, 'Quit requested from the desktop app.');
+  assert.equal(logger.recent(1)[0]?.message, 'Stopping Lilt.');
   // The callback owns stopping; this spy leaves the server up so the state is still readable.
   assert.equal((await getState()).version, 'dev');
 });

@@ -25,14 +25,13 @@ interface PendingCommand {
   timer: NodeJS.Timeout;
 }
 
-const HELPER_STOPPED = 'Windows media lookup stopped. Restarting…';
+export const HELPER_STOPPED_MESSAGE = 'Windows media lookup stopped. Restarting…';
 
 /**
- * Runs Lilt's small native Windows media helper (LiltMedia.exe). The helper
- * reads Spotify's media session, writes one JSON sample per poll, and takes
- * playback commands over stdin: play/pause, next, previous and seek. Keeping
- * one tiny C# process instead of a PowerShell helper saves tens of megabytes
- * and makes seeks and buttons respond immediately.
+ * Runs Lilt's native Windows media helper (LiltMedia.exe). The helper reads
+ * Spotify's media session, writes one JSON sample per poll, and takes playback
+ * commands over stdin: play/pause, next, previous and seek. One small C#
+ * process replaces the PowerShell helper the source build still falls back to.
  */
 export class NativeMediaProcess implements PlaybackSource {
   private readonly helperPath: string;
@@ -168,7 +167,7 @@ export class NativeMediaProcess implements PlaybackSource {
       this.handleFailure(generation, `Could not start Windows media lookup: ${error.message}`);
     });
     child.on('exit', () => {
-      this.handleFailure(generation, HELPER_STOPPED);
+      this.handleFailure(generation, HELPER_STOPPED_MESSAGE);
     });
   }
 

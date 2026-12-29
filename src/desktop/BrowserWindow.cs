@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -144,12 +143,10 @@ namespace LiltDesktop
             try
             {
                 Directory.CreateDirectory(webViewDataDir);
-                // Lilt only shows its own trusted local dashboard. Disabling
-                // the GPU and running WebView2 in one browser process keeps the
-                // visible-window private working set under 120 MB (Edge's
-                // default six-process layout measured ~146 MB). SmartScreen and
-                // other security features stay enabled. Extra arguments from the
-                // environment are kept for diagnostics/CDP.
+                // Lilt only shows its own local dashboard, so one software-rendered
+                // browser process keeps the visible window light. SmartScreen and
+                // the other security features stay enabled. Extra arguments from
+                // the environment are kept for diagnostics/CDP.
                 string browserArgs = "--single-process --disable-gpu --disable-background-networking --disable-component-update --disable-sync --no-first-run";
                 string extraArgs = Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
                 if (!string.IsNullOrEmpty(extraArgs)) browserArgs = browserArgs + " " + extraArgs;
@@ -264,8 +261,7 @@ namespace LiltDesktop
                 if (hiddenToTray != null) hiddenToTray();
                 return;
             }
-            // Only a real Windows shutdown/logoff should stop Lilt. Closing the
-            // window normally (X, Alt+F4) is handled above by hiding to the tray.
+            // Only an explicit quit (allowClose) or Windows shutdown gets here.
             if (e.CloseReason == CloseReason.WindowsShutDown)
             {
                 allowClose = true;

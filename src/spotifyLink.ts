@@ -1,5 +1,6 @@
 import { ARTWORK_USER_AGENT, artistMatches, deezerSearchUrl, titleMatchTier } from './artwork.ts';
 import { primaryArtist } from './lyrics/lrclib.ts';
+import { LookupCache } from './lookupCache.ts';
 import { trackKey } from './track.ts';
 import type { Track } from './types.ts';
 
@@ -33,7 +34,7 @@ export interface DeezerTrackMatch {
 }
 
 /**
- * Choose the Deezer result that really is the playing song. The match has to
+ * Choose the Deezer result that is the playing song. The match has to
  * pass the same strict title and artist rules as cover art; an exact title
  * beats a version-stripped one, and the closest length breaks ties.
  */
@@ -180,58 +181,22 @@ export type SpotifyLinkFailureHandler = (track: Track, error: unknown) => void;
  */
 export class SpotifyLinkService {
   private readonly fetchImpl: typeof fetch;
-  private readonly maxEntries: number;
   private readonly onFailure: SpotifyLinkFailureHandler | null;
-  private readonly results = new Map<string, string>();
-  private readonly inFlight = new Map<string, Promise<string>>();
+  private readonly cache: LookupCache;
 
   constructor(fetchImpl: typeof fetch = fetch, maxEntries = 100, onFailure?: SpotifyLinkFailureHandler) {
     this.fetchImpl = fetchImpl;
-    this.maxEntries = maxEntries;
     this.onFailure = onFailure ?? null;
+    this.cache = new LookupCache(maxEntries);
   }
 
   async get(track: Track): Promise<string> {
     if (track.kind !== 'track') return '';
     if (isSpotifyTrackUrl(track.url)) return track.url;
-
-    const key = trackKey(track);
-    const cached = this.results.get(key);
-    if (cached !== undefined) {
-      this.results.delete(key);
-      this.results.set(key, cached);
-      return cached;
-    }
-
-    const pending = this.inFlight.get(key);
-    if (pending) return pending;
-
-    const request = lookupSpotifyTrackUrl(track, this.fetchImpl)
-      .then((url) => {
-        this.remember(key, url);
-        return url;
-      })
-      .catch((error: unknown) => {
-        try {
-          this.onFailure?.(track, error);
-        } catch {
-          // Diagnostics must never break the track link lookup.
-        }
-        return '';
-      });
-    this.inFlight.set(key, request);
-    try {
-      return await request;
-    } finally {
-      this.inFlight.delete(key);
-    }
-  }
-
-  private remember(key: string, url: string): void {
-    if (!this.results.has(key) && this.results.size >= this.maxEntries) {
-      const oldest = this.results.keys().next().value;
-      if (oldest !== undefined) this.results.delete(oldest);
-    }
-    this.results.set(key, url);
+    return this.cache.get(
+      trackKey(track),
+      () => lookupSpotifyTrackUrl(track, this.fetchImpl),
+      (error) => this.onFailure?.(track, error),
+    );
   }
 }

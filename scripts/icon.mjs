@@ -23,9 +23,6 @@ function findBrowser() {
     'C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ];
   return candidates.find((candidate) => candidate && existsSync(candidate)) ?? null;
 }

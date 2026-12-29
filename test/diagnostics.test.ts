@@ -20,7 +20,6 @@ const TRACK: Track = {
   artworkUrl: '',
   url: 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b',
   durationMs: 200_040,
-  isLocal: false,
 };
 
 const NOW = new Date(2026, 11, 28, 14, 5, 9, 0).getTime();

@@ -1,4 +1,5 @@
 import { cleanTitle, primaryArtist } from './lyrics/lrclib.ts';
+import { LookupCache } from './lookupCache.ts';
 import { trackKey } from './track.ts';
 import type { Track } from './types.ts';
 import { APP_VERSION } from './version.ts';
@@ -209,7 +210,7 @@ export function pickDeezerArtwork(body: unknown, track: Track): string {
 
 /**
  * Pick cover art from iTunes results only when both the song title and the
- * artist really match, so a same-named song by someone else is never shown.
+ * artist match, so a same-named song by someone else is never shown.
  * Returns an empty string when nothing matches.
  */
 export function pickArtwork(body: unknown, track: Track): string {
@@ -281,7 +282,7 @@ async function lookupProvider(
  * Best-effort cover art lookup for the Spotify desktop app's current track.
  * Deezer is tried first, then iTunes. A valid no-match from every provider
  * resolves to '', but any provider failure rejects so the miss is not cached
- * while a lookup service was simply unreachable or rate-limiting.
+ * while a lookup service was unreachable or rate-limiting.
  */
 export async function lookupArtwork(track: Track, fetchImpl: typeof fetch = fetch): Promise<string> {
   let firstError: unknown = null;
@@ -305,58 +306,22 @@ export type ArtworkFailureHandler = (track: Track, error: unknown) => void;
  */
 export class ArtworkService {
   private readonly fetchImpl: typeof fetch;
-  private readonly maxEntries: number;
   private readonly onFailure: ArtworkFailureHandler | null;
-  private readonly results = new Map<string, string>();
-  private readonly inFlight = new Map<string, Promise<string>>();
+  private readonly cache: LookupCache;
 
   constructor(fetchImpl: typeof fetch = fetch, maxEntries = 100, onFailure?: ArtworkFailureHandler) {
     this.fetchImpl = fetchImpl;
-    this.maxEntries = maxEntries;
     this.onFailure = onFailure ?? null;
+    this.cache = new LookupCache(maxEntries);
   }
 
   async get(track: Track): Promise<string> {
     if (track.artworkUrl) return track.artworkUrl;
     if (track.kind !== 'track') return '';
-
-    const key = trackKey(track);
-    const cached = this.results.get(key);
-    if (cached !== undefined) {
-      this.results.delete(key);
-      this.results.set(key, cached);
-      return cached;
-    }
-
-    const pending = this.inFlight.get(key);
-    if (pending) return pending;
-
-    const request = lookupArtwork(track, this.fetchImpl)
-      .then((url) => {
-        this.remember(key, url);
-        return url;
-      })
-      .catch((error: unknown) => {
-        try {
-          this.onFailure?.(track, error);
-        } catch {
-          // Diagnostics and retries must never break the artwork lookup.
-        }
-        return '';
-      });
-    this.inFlight.set(key, request);
-    try {
-      return await request;
-    } finally {
-      this.inFlight.delete(key);
-    }
-  }
-
-  private remember(key: string, url: string): void {
-    if (!this.results.has(key) && this.results.size >= this.maxEntries) {
-      const oldest = this.results.keys().next().value;
-      if (oldest !== undefined) this.results.delete(oldest);
-    }
-    this.results.set(key, url);
+    return this.cache.get(
+      trackKey(track),
+      () => lookupArtwork(track, this.fetchImpl),
+      (error) => this.onFailure?.(track, error),
+    );
   }
 }

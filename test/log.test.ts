@@ -110,7 +110,7 @@ test('Logger rotates only when the log is larger than 512 KB on startup', (t: Te
   assert.match(readFileSync(logPath, 'utf8'), /WARN {2}fresh start\n$/);
 });
 
-test('Logger works without a file and with non-Error failures', (t: TestContext) => {
+test('Logger works without a file and with non-Error failures', () => {
   const logger = new Logger(null, true);
   logger.info('in memory only');
   logger.warn('careful');

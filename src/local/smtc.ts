@@ -63,8 +63,8 @@ function emptySample(): SmtcSample {
 }
 
 /**
- * Turn one JSON line from the PowerShell helper into an event the player can
- * use. Returns null for anything that is not a helper line.
+ * Turn one JSON line from LiltMedia.exe (or the PowerShell fallback) into an
+ * event the player can use. Returns null for anything that is not a helper line.
  */
 export function parseSmtcLine(line: string): SmtcEvent | null {
   let raw: unknown;
@@ -152,7 +152,6 @@ export function updateFromSample(sample: SmtcSample, measuredAt: number): Player
     artworkUrl: '',
     url: spotifySearchUrl(sample.artist, sample.title),
     durationMs: sample.durationMs,
-    isLocal: false,
   };
 
   const snapshot: PlaybackSnapshot = {

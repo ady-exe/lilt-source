@@ -7,7 +7,6 @@ export interface Track {
   artworkUrl: string;
   url: string;
   durationMs: number;
-  isLocal: boolean;
 }
 
 export interface PlaybackControls {

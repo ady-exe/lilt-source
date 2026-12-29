@@ -26,7 +26,7 @@ const RING_LIMIT = 200;
 const LINE_PATTERN = /^(\d{4}-\d{2}-\d{2}T\S+)\s+(INFO|WARN|ERROR)\s+(.*)$/;
 
 /**
- * A tiny logger that writes to the console and to a single rotating file.
+ * Small logger that writes to the console and a single rotating file.
  * It also keeps the newest lines in memory so the dashboard can show recent
  * activity without reading the file on every poll.
  */
@@ -121,7 +121,7 @@ export class Logger implements Log {
         });
       }
     } catch {
-      // An unreadable log simply starts a fresh in-memory list.
+      // An unreadable log starts with a fresh in-memory list.
     }
   }
 }

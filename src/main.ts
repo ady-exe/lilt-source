@@ -11,7 +11,7 @@ import dashboardJs from './ui/dashboard.js';
 import { APP_VERSION } from './version.ts';
 
 const DASHBOARD_ASSETS = {
-  html: dashboardHtml,
+  html: dashboardHtml.replaceAll('__APP_VERSION__', APP_VERSION),
   css: dashboardCss,
   js: dashboardJs,
   logo: logoSvg,

@@ -8,7 +8,7 @@
 // port, data folder and instance suffix, so a running Lilt is not touched.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { cpus } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +22,7 @@ const soakArg = process.argv.indexOf('--soak-seconds');
 const soakSeconds = soakArg !== -1 ? Math.max(0, Number(process.argv[soakArg + 1]) || 0) : 180;
 const port = Number(process.env.LILT_BENCH_PORT || 44021);
 const suffix = process.env.LILT_BENCH_SUFFIX || 'bench';
-const base = join(process.env.TEMP || process.env.TMPDIR || '.', 'opencode', `Lilt Bench ${suffix}`);
+const base = join(tmpdir(), `lilt-bench-${suffix}`);
 const appDir = join(base, 'app');
 const target = join(appDir, 'Lilt.exe');
 const dataDir = join(base, 'data');
@@ -141,6 +141,9 @@ function printCpu(label, cpu) {
 
 const results = { startedAt: new Date().toISOString(), soakSeconds, logicalCpus, states: {}, cpu: {}, notes: [] };
 const host = spawn(target, ['--tray'], { env, stdio: 'ignore' });
+host.on('error', (error) => {
+  results.error = `Could not start Lilt: ${error.message}`;
+});
 results.hostPid = host.pid;
 try {
   results.health = await waitHealth();

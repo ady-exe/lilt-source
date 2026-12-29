@@ -1,7 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Log } from '../log.ts';
 import type { DiscordStatus } from '../types.ts';
@@ -381,19 +379,4 @@ export class DiscordIpc extends EventEmitter {
     socket.write(frame);
     return true;
   }
-}
-
-/** Exposed for tests that want a throwaway pipe prefix. */
-export function makeTestPipePrefix(tag: string): { prefix: string; cleanup: () => void } {
-  const dir = process.platform === 'win32' ? '' : mkdtempSync(join(tmpdir(), 'lilt-ipc-'));
-  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const prefix = process.platform === 'win32'
-    ? `\\\\.\\pipe\\lilt-${tag}-${suffix}-`
-    : join(dir, 'discord-ipc-');
-  return {
-    prefix,
-    cleanup: () => {
-      if (dir) rmSync(dir, { recursive: true, force: true });
-    },
-  };
 }

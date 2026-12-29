@@ -27,7 +27,6 @@ function makeTrack(overrides: Partial<Track> = {}): Track {
     artworkUrl: '',
     url: '',
     durationMs: 200_000,
-    isLocal: false,
     ...overrides,
   };
 }

@@ -564,7 +564,7 @@ export class StatisticsService {
 
   /**
    * Older databases have no artwork column yet. Adding it is backward
-   * compatible with existing rows (they simply show the music-note fallback),
+   * compatible with existing rows (they show the music-note fallback),
    * so the schema version stays at 1.
    */
   private ensureArtworkColumn(db: DatabaseSync): void {

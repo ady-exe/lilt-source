@@ -203,8 +203,8 @@ async function fetchJson(
 /**
  * Find synced lyrics for a track on LRCLIB: an exact lookup first, then a
  * search with a cleaned-up title and artist. Throws on network/HTTP errors;
- * returns a "not-found"/"no-synced-lyrics" result when LRCLIB simply has
- * nothing suitable.
+ * returns a "not-found"/"no-synced-lyrics" result when LRCLIB has nothing
+ * suitable.
  */
 export async function lookupLyrics(query: LyricsQuery, options: LookupOptions = {}): Promise<LookupResult> {
   const fetchImpl = options.fetchImpl ?? fetch;

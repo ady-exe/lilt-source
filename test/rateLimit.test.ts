@@ -112,7 +112,6 @@ function simulate(t: TestContext, artAtMs: readonly number[], defer: boolean): S
           artworkUrl: artVersion > 0 ? `https://art.test/${artVersion}.jpg` : '',
           url: 'https://open.spotify.com/search/Sim',
           durationMs: DURATION_MS,
-          isLocal: false,
         },
         isPlaying: true,
         positionMs: elapsed,

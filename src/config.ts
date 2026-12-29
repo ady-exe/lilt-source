@@ -30,9 +30,8 @@ export type DensityName = (typeof DENSITY_VALUES)[number];
 export const DEFAULT_DENSITY: DensityName = 'comfortable';
 
 export const SHORTCUT_ACTIONS = ['playPause', 'next', 'previous', 'toggleWindow', 'togglePresence'] as const;
-export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
 export interface ShortcutConfig {
-  /** Canonical \"Ctrl+Alt+<key>\" strings; empty means off. */
+  /** Canonical "Ctrl+Alt+<key>" strings; empty means off. */
   playPause: string;
   next: string;
   previous: string;
@@ -189,7 +188,7 @@ function clamp(value: number, min: number, max: number): number {
 
 /** Coerce whatever is on disk into a valid config, falling back to defaults. */
 export function normalizeConfig(raw: unknown): AppConfig {
-  if (!isRecord(raw)) return { ...DEFAULT_CONFIG };
+  if (!isRecord(raw)) return { ...DEFAULT_CONFIG, shortcuts: { ...DEFAULT_SHORTCUTS } };
 
   const discord = typeof raw.discordClientId === 'string' ? raw.discordClientId.trim() : '';
   const instrumental = typeof raw.instrumentalText === 'string' ? raw.instrumentalText.trim() : '';

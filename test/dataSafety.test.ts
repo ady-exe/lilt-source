@@ -16,7 +16,6 @@ const TRACK = {
   artworkUrl: '',
   url: 'https://open.spotify.com/search/Test',
   durationMs: 200_000,
-  isLocal: false,
 };
 
 function trackUpdate(positionMs: number) {

@@ -160,7 +160,7 @@ export class Store {
       try {
         rmSync(join(this.dir, name), { force: true });
       } catch {
-        // If the desktop host is writing at this moment the file stays; it is tiny.
+        // The desktop host may be writing right now; the file is tiny anyway.
       }
     }
   }

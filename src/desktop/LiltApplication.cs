@@ -46,7 +46,8 @@ namespace LiltDesktop
         private readonly System.Windows.Forms.Timer timer;
         private readonly System.Windows.Forms.Timer startupTimer;
         private readonly System.Windows.Forms.Timer disposeWindowTimer;
-        // Created lazily: the default tray-only state stays as small as 2.3.0.
+        // Artwork downloads, the mini-player and hotkeys are created only when a
+        // feature needs them, so a tray-only session stays as lean as before.
         private Control dispatcher;
         private ArtworkLoader artworkLoader;
         private HotkeyManager hotkeys;
@@ -122,7 +123,7 @@ namespace LiltDesktop
             this.menu.Items.Add(this.openItem);
             this.menu.Items.Add(new ToolStripSeparator());
 
-            // Current track, then direct playback controls (no submenu needed).
+            // Current track, then direct playback controls.
             this.trackItem = new ToolStripMenuItem("Nothing playing right now");
             this.trackItem.Click += delegate { ShowMainWindow(null); };
             this.menu.Items.Add(this.trackItem);
@@ -546,7 +547,10 @@ namespace LiltDesktop
             }
             else
             {
-                backendRestartBalloonShown = false;
+                // Stop the automatic retry loop; opening the window calls
+                // EnsureBackendRunning, which resets the counter on success.
+                backendRestartAttempts = 6;
+                nextBackendRestartAt = 0;
                 HostLog.Write("Background service could not restart after 5 attempts.");
                 ShowBalloon("Lilt stopped", "The background service could not restart. Open Lilt to try again.", ToolTipIcon.Warning);
             }
@@ -554,8 +558,9 @@ namespace LiltDesktop
 
         /// <summary>
         /// Reads the small host snapshot from the service: what is playing for
-        /// the tray tooltip and playback menu, "open on play", a dashboard quit
-        /// request, update notifications, and whether an update is ready to swap.
+        /// the tray tooltip and playback buttons, "open on play", a dashboard
+        /// quit request, update notifications, and whether an update is ready
+        /// to swap.
         /// </summary>
         private void PollHost()
         {
@@ -718,7 +723,7 @@ namespace LiltDesktop
         private void EnsureArtworkLoader()
         {
             if (artworkLoader != null) return;
-            // One tiny hidden control marshals artwork downloads back to the UI thread.
+            // Small hidden control used to marshal artwork downloads back to the UI thread.
             dispatcher = new Control();
             try { IntPtr unused = dispatcher.Handle; } catch { }
             artworkLoader = new ArtworkLoader(dispatcher);

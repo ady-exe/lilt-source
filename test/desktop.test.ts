@@ -147,8 +147,8 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(app, /\/api\/update\/cancel-install/);
   assert.match(app, /quitRequested/);
 
-  // 2.4.0 desktop quality-of-life features: native mini-player, rich tray
-  // toggles, track-change notifications and optional global shortcuts.
+  // Desktop extras: native mini-player, tray toggles, track-change
+  // notifications and optional global shortcuts.
   assert.match(packager, /HostWidgets\.cs/);
   assert.match(app, /Compact mini-player/);
   assert.match(app, /Track-change notifications/);
@@ -163,7 +163,7 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(widgets, /class MiniPlayerForm/);
   assert.match(widgets, /class TrackToast/);
   assert.match(widgets, /class HotkeyManager/);
-  // 2.4.1: the native widgets follow the Customize accent palette.
+  // The native widgets follow the Customize accent palette.
   const appSource = readSource('src/app.ts');
   assert.match(appSource, /accent: this\.config\.accent/);
   assert.match(widgets, /snapshot\.Accent = MiniJson\.GetString\(body, "accent"\) \?\? "coral"/);
@@ -173,11 +173,25 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   }
   assert.match(widgets, /palette = AccentPalette\.For\(snapshot\.Accent\)/);
   assert.match(app, /toast\.Present\(snapshot\.Title, snapshot\.Artist, url, cached, lift, snapshot\.Accent\)/);
-  assert.match(widgets, /private const float LogicalWidth = 376f/);
-  assert.match(widgets, /private const float LogicalHeight = 120f/);
-  // 2.4.2: compact 34 px play button below the artist line (no overlap).
-  assert.match(widgets, /new RectangleF\(157f \* s, 70f \* s, 34f \* s, 34f \* s\)/);
-  assert.match(widgets, /new RectangleF\(153f, 66f, 42f, 42f\)/);
+  assert.match(widgets, /private const float LogicalWidth = 384f/);
+  assert.match(widgets, /private const float LogicalHeight = 140f/);
+  // Compact 34 px play button below the artist line, with the transport row
+  // centred in the text column and a clear 42x44 hit area.
+  assert.match(widgets, /new RectangleF\(230f \* s, 75f \* s, 34f \* s, 34f \* s\)/);
+  assert.match(widgets, /new RectangleF\(226f, 70f, 42f, 44f\)/);
+  assert.match(widgets, /new RectangleF\(197f \* s, 79f \* s, 26f \* s, 26f \* s\)/);
+  assert.match(widgets, /new RectangleF\(271f \* s, 79f \* s, 26f \* s, 26f \* s\)/);
+  // Progress spans the full text column with elapsed/total time labels either
+  // side; the track starts at y=123 with 13 px below it before the 140 px edge.
+  assert.match(widgets, /new RectangleF\(progressX \* s, 123f \* s, progressWidth \* s, 4f \* s\)/);
+  assert.match(widgets, /float progressX = hasDuration \? 168f : TextX/);
+  assert.match(widgets, /float progressWidth = hasDuration \? 158f : \(RightEdge - TextX\)/);
+  // Rounded corners come from DWM on Windows 11 (no outline stroke on the
+  // edge) and only fall back to a rounded region where DWM ignores it.
+  assert.match(widgets, /class TrackToast/);
+  assert.match(widgets, /private const float LogicalWidth = 368f/);
+  assert.match(widgets, /private const float LogicalHeight = 96f/);
+  assert.equal(widgets.includes('StrokeRound(g, new RectangleF(0.5f'), false, 'no border stroke around the widgets');
   assert.match(widgets, /public void Present\(string newTitle, string newArtist, string url, Image cached, int lift, string accent\)/);
   assert.match(widgets, /RegisterHotKey\(/);
   assert.match(widgets, /UnregisterHotKey\(/);

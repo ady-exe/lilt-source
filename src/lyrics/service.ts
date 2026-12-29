@@ -33,7 +33,7 @@ export function lrclibFetcher(options: LookupOptions = {}): LyricsFetcher {
 }
 
 /**
- * Fetches lyrics once per track and remembers them for the rest of the run.
+ * Fetches lyrics once per track and keeps recent results in a 100-track LRU.
  * Failures are not cached, so a later retry can succeed.
  */
 export class LyricsService {
@@ -86,7 +86,7 @@ export class LyricsService {
       }
     }
 
-    // Errors are deliberately left out of the cache so they can be retried.
+    // Don't cache errors; the next lookup should be able to retry.
     if (result.status !== 'error') this.remember(key, result);
     return result;
   }

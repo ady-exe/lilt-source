@@ -26,7 +26,6 @@ function track(overrides: Partial<Track> = {}): Track {
     artworkUrl: '',
     url: 'https://open.spotify.com/search/Blinding%20Lights',
     durationMs: 200_040,
-    isLocal: false,
     ...overrides,
   };
 }

@@ -24,7 +24,6 @@ const track: Track = {
   artworkUrl: 'https://img.test/cover.jpg',
   url: 'https://open.spotify.com/track/abc',
   durationMs: 210_000,
-  isLocal: false,
 };
 const LABEL = 'Neon Skyline — The Example';
 const LONG_LYRIC = 'Hello world this is a longer lyric line';

@@ -214,7 +214,7 @@ test('Settings, playback controls, host state and the in-app updater work throug
   assert.equal(host.version, 'dev');
   assert.equal(host.openOnPlay, false);
 
-  // 2.4.0: the host snapshot also carries position, controls, artwork and the
+  // The host snapshot also carries position, controls, artwork and the
   // mini-player / notification / shortcut settings the native widgets need.
   assert.ok(host.durationMs > 0);
   assert.ok(host.positionMs >= 0);

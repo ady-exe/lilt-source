@@ -46,7 +46,7 @@ import type {
   SpotifyStatus,
   Track,
 } from './types.ts';
-import { UpdateService, type HostUpdateState, type UpdateInstallPlan, type UpdateState } from './update.ts';
+import { UpdateService, type HostUpdateState, type UpdateState } from './update.ts';
 import { APP_VERSION } from './version.ts';
 
 export const DEFAULT_DASHBOARD_PORT = 43820;
@@ -82,7 +82,6 @@ const PREVIEW_TRACK: Track = {
     'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/600x600bb.jpg',
   url: 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b',
   durationMs: 200_040,
-  isLocal: false,
 };
 const PREVIEW_LINE = "I've been on my own for long enough";
 
@@ -448,7 +447,7 @@ export class LiltApp {
 
     if (scope === 'everything') {
       const previous = this.config;
-      const next: AppConfig = { ...DEFAULT_CONFIG };
+      const next: AppConfig = { ...DEFAULT_CONFIG, shortcuts: { ...DEFAULT_CONFIG.shortcuts } };
       try {
         this.store.saveConfig(next);
         this.store.clearConfigHistory();
@@ -525,7 +524,7 @@ export class LiltApp {
 
   /** Ask the background service to shut down cleanly; main.ts owns process exit. */
   private requestStop(): void {
-    this.log.info('Quit requested from the desktop app.');
+    this.log.info('Stopping Lilt.');
     const onQuitRequested = this.onQuitRequested;
     if (onQuitRequested) setImmediate(onQuitRequested);
   }
