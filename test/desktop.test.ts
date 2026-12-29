@@ -29,6 +29,9 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(packager, /'\/platform:x64'/);
   assert.match(packager, /ensureWebView2\(root\)/);
   assert.match(packager, /`\/resource:\$\{backendPath\},lilt\.backend\.exe`/);
+  assert.match(packager, /`\/resource:\$\{mediaOut\},lilt\.media\.exe`/);
+  assert.match(packager, /LiltMedia\.exe/);
+  assert.match(packager, /src\/media\/Program\.cs/);
   assert.match(packager, /lilt\.webview2\.core\.dll/);
   assert.match(packager, /lilt\.webview2\.winforms\.dll/);
   assert.match(packager, /lilt\.webview2\.loader\.dll/);
@@ -38,10 +41,27 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(webview, /WEBVIEW2_SHA256 = '/);
   assert.match(webview, /api\.nuget\.org/);
 
+  // The low-memory native Spotify helper replaces the PowerShell polling loop.
+  const media = readSource('src/media/Program.cs');
+  assert.match(media, /GlobalSystemMediaTransportControlsSessionManager/);
+  assert.match(media, /TryTogglePlayPauseAsync/);
+  assert.match(media, /TrySkipNextAsync/);
+  assert.match(media, /TrySkipPreviousAsync/);
+  assert.match(media, /TryChangePlaybackPositionAsync/);
+  assert.match(media, /Console\.In\.ReadLine/);
+  assert.match(media, /stdin/i);
+
   // Host: extracts its embedded backend/DLLs, resolves WebView2 assemblies from there.
-  for (const resource of ['lilt.backend.exe', 'lilt.webview2.core.dll', 'lilt.webview2.winforms.dll', 'lilt.webview2.loader.dll']) {
+  for (const resource of ['lilt.backend.exe', 'lilt.media.exe', 'lilt.webview2.core.dll', 'lilt.webview2.winforms.dll', 'lilt.webview2.loader.dll']) {
     assert.ok(program.includes(`Extract("${resource}"`), `Program.cs extracts ${resource}`);
   }
+  assert.match(program, /--startup/);
+  assert.match(program, /--apply-update/);
+  assert.match(program, /SelfUpdater\.ApplyUpdate/);
+  assert.match(support, /class SelfUpdater/);
+  assert.match(support, /File\.Replace\(temp, target, backup, true\)/);
+  const updater = support.slice(support.indexOf('internal static class SelfUpdater'));
+  assert.doesNotMatch(updater, /APPDATA|ApplicationData|config\.json|statistics\.db/i, 'the updater never touches settings or statistics');
   assert.match(program, /AssemblyResolve \+= EmbeddedAssemblies\.Resolve/);
   assert.match(program, /Microsoft\.Web\.WebView2\.Core\.dll/);
   assert.match(program, /Microsoft\.Web\.WebView2\.WinForms\.dll/);
@@ -55,9 +75,19 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(support, /RedirectStandardOutput = true/);
   assert.match(support, /LILT_PORT/);
   assert.match(support, /LILT_PARENT_PID/);
-  assert.match(support, /\/api\/app\/quit/);
+  assert.match(support, /LILT_HOSTED/);
+  assert.match(support, /LILT_MEDIA_HELPER/);
+  assert.match(support, /LILT_UPDATE_CHECK/);
+  assert.match(support, /\/api\/app\/stop/);
   assert.match(support, /WaitForExit\(6000\)/);
   assert.match(support, /\/api\/health/);
+  // Browser launches strip test/isolated LILT_* variables so a download opened
+  // from `Open in browser` can never inherit a temporary data folder or port.
+  assert.match(support, /class ShellOpen/);
+  assert.match(support, /key\.StartsWith\("LILT_", StringComparison\.OrdinalIgnoreCase\)/);
+  assert.match(support, /info\.EnvironmentVariables\.Remove\(key\)/);
+  assert.match(browser, /ShellOpen\.Url/);
+  assert.match(app, /ShellOpen\.Url/);
 
   // Single instance, tray menu, close-to-tray, clean quit.
   assert.match(program, /Local\\\\LiltDesktopApp/);
@@ -74,9 +104,32 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(app, /--browser/);
   assert.match(app, /--tray"\)/);
   assert.match(browser, /e\.CloseReason == CloseReason\.WindowsShutDown/);
-  assert.match(browser, /CloseReason\.UserClosing/);
+  assert.match(browser, /CloseReason\.ApplicationExitCall/);
   assert.doesNotMatch(browser, /TaskManagerClosing/);
   assert.match(browser, /e\.Cancel = true;\s*Hide\(\)/);
+
+  // Minimizing sends Lilt to the tray; hiding tears WebView2 down completely
+  // and reopening the window creates a fresh one.
+  assert.match(browser, /WindowState == FormWindowState\.Minimized/);
+  assert.match(app, /disposeWindowTimer/);
+  assert.match(app, /DisposeHiddenWindow\(\)/);
+  assert.match(app, /hidden\.AllowClose = true;\s*hidden\.Close\(\);/);
+  assert.match(app, /WebView2 released/);
+
+  // Tray playback menu, status tooltip, update notifications and crash recovery.
+  assert.match(app, /Spotify playback/);
+  assert.match(app, /playPauseItem\.Text = isPlaying \? "Pause" : "Play"/);
+  assert.match(app, /\/api\/playback\/control/);
+  assert.match(app, /\/api\/host/);
+  assert.match(app, /TryRestartBackend\(\)/);
+  assert.match(app, /Restarting background service \(attempt/);
+  assert.match(app, /Update available: Lilt/);
+  assert.match(app, /Start with Windows/);
+  assert.match(app, /Check for updates/);
+  assert.match(app, /--apply-update/);
+  assert.match(app, /\/api\/update\/plan/);
+  assert.match(app, /\/api\/update\/cancel-install/);
+  assert.match(app, /quitRequested/);
 });
 
 test('the background service watches its parent and can be asked to quit cleanly', () => {
@@ -84,6 +137,17 @@ test('the background service watches its parent and can be asked to quit cleanly
   assert.match(main, /LILT_PARENT_PID/);
   assert.match(main, /isProcessAlive\(parentPid\)/);
   assert.match(main, /onQuitRequested: \(\) => shutdown\(0\)/);
+  const app = readSource('src/app.ts');
+  const server = readSource('src/server/server.ts');
+  assert.match(app, /controlPlayback/);
+  assert.match(app, /checkForUpdates/);
+  assert.match(app, /downloadUpdate/);
+  assert.match(app, /installUpdate/);
+  assert.match(server, /\/api\/playback\/control/);
+  assert.match(server, /\/api\/update\/check/);
+  assert.match(server, /\/api\/update\/download/);
+  assert.match(server, /\/api\/update\/install/);
+  assert.match(server, /\/api\/app\/stop/);
   assert.match(main, /The Lilt window closed; stopping the background service/);
   const parent = readSource('src/parent.ts');
   assert.match(parent, /process\.kill\(pid, 0\)/);

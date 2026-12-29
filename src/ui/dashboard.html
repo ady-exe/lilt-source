@@ -27,6 +27,11 @@
         </span>
       </a>
       <div class="pills" aria-live="polite">
+        <button type="button" class="pill update-pill" id="update-pill" data-tone="idle" title="Check for updates in Settings" hidden>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="pill-label" id="update-pill-label">Update</span>
+          <span class="pill-state" id="update-pill-state">Available</span>
+        </button>
         <div class="pill" id="pill-spotify" data-tone="idle" title="Spotify desktop">
           <span class="dot" aria-hidden="true"></span>
           <span class="pill-label">Spotify</span>
@@ -47,6 +52,7 @@
         <button type="button" class="tab" id="tab-customize" role="tab" aria-selected="false" aria-controls="panel-customize" data-tab="customize" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5h6.2"/><circle cx="10.4" cy="5" r="1.6"/><path d="M12 5h1.5"/><path d="M2.5 11h1.7"/><circle cx="5.8" cy="11" r="1.6"/><path d="M7.4 11h6.1"/></svg><span>Customize</span></button>
         <button type="button" class="tab" id="tab-statistics" role="tab" aria-selected="false" aria-controls="panel-statistics" data-tab="statistics" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 13V9.5"/><path d="M6.3 13V6.5"/><path d="M9.7 13V8"/><path d="M13 13V3.5"/></svg><span>Statistics</span></button>
         <button type="button" class="tab" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8h2.4l1.6-4.2 2.3 8.2 1.7-4H14"/></svg><span>Logs</span></button>
+        <button type="button" class="tab" id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.9v1.4M8 12.7v1.4M1.9 8h1.4M12.7 8h1.4M3.7 3.7l1 1M11.3 11.3l1 1M12.3 3.7l-1 1M4.7 11.3l-1 1"/></svg><span>Settings</span></button>
       </div>
     </nav>
 
@@ -81,6 +87,19 @@
           </div>
         </div>
 
+        <div class="transport" id="transport" role="group" aria-label="Spotify playback controls">
+          <button type="button" class="transport-btn" id="control-previous" aria-label="Previous track" title="Previous track" disabled>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h2.2v14H7zM19 5.6v12.8a.6.6 0 0 1-.94.5L9.3 12.5a.6.6 0 0 1 0-1L18.06 5.1A.6.6 0 0 1 19 5.6z"/></svg>
+          </button>
+          <button type="button" class="transport-btn transport-main" id="control-playpause" aria-label="Play" title="Play" data-state="paused" disabled>
+            <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.4v13.2a.7.7 0 0 0 1.08.6l10.2-6.6a.7.7 0 0 0 0-1.2L9.08 4.8A.7.7 0 0 0 8 5.4z"/></svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></svg>
+          </button>
+          <button type="button" class="transport-btn" id="control-next" aria-label="Next track" title="Next track" disabled>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14.8 5H17v14h-2.2zM5 5.6v12.8a.6.6 0 0 0 .94.5l8.76-6.4a.6.6 0 0 0 0-1L5.94 5.1A.6.6 0 0 0 5 5.6z"/></svg>
+          </button>
+        </div>
+
         <div class="now-progress" id="now-progress" hidden>
           <div class="seek" id="seek">
             <div class="seek-track" aria-hidden="true"><div class="seek-fill" id="progress-fill"></div></div>
@@ -101,81 +120,30 @@
       </div>
 
       <div class="tab-panel" id="panel-customize" role="tabpanel" aria-labelledby="tab-customize" data-panel="customize" hidden>
-        <div class="customize-grid">
-        <div class="customize-side">
-        <form class="panel" id="connections-form" autocomplete="off" novalidate>
-          <div class="panel-head">
-            <div>
-              <h2>Connections</h2>
-              <p>One free Discord app. No Spotify login, no passwords.</p>
-            </div>
-            <span class="saved-flag" id="connections-saved">Saved</span>
-          </div>
-
-          <div class="field">
-            <div class="field-label-row">
-              <label for="discord-id">Discord Application ID</label>
-              <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Developer Portal <span aria-hidden="true">↗</span></a>
-            </div>
-            <input id="discord-id" name="discord-id" type="text" inputmode="numeric" maxlength="21" placeholder="e.g. 123456789012345678" spellcheck="false">
-            <p class="hint">Name your Discord app <b>Lilt</b> (or anything) — Discord shows “Listening to <i>app name</i>”.</p>
-          </div>
-
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary" id="save-connections">Save changes</button>
-          </div>
-
-          <div class="panel-divider"></div>
-
-          <div class="connection-tools">
-            <p class="spotify-note" id="spotify-note">Open the Spotify desktop app on this PC and play a song. No Spotify login or Premium needed — Lilt only reads what the app plays on this PC.</p>
-            <div class="tool-buttons">
-              <button type="button" class="btn btn-small" id="test-presence">Test Discord status</button>
-              <button type="button" class="btn btn-small" id="reconnect-discord">Reconnect Discord</button>
-            </div>
-          </div>
-        </form>
-
-        <aside class="panel tips-panel" aria-label="Good to know">
-          <div class="panel-head">
-            <div>
-              <h2>Good to know</h2>
-              <p>A few things about how Lilt behaves on this PC.</p>
-            </div>
-          </div>
-          <ul class="tips-list">
-            <li><strong>No account, no login.</strong><span>Your Discord Application ID is the only thing you need to paste.</span></li>
-            <li><strong>Private by design.</strong><span>Settings, statistics and logs stay in your Lilt data folder on this PC.</span></li>
-            <li><strong>Closing the window keeps Lilt running.</strong><span>Use <b>Quit Lilt</b> in the tray menu to stop it completely.</span></li>
-          </ul>
-        </aside>
-        </div>
-
-        <form class="panel" id="preferences-form" autocomplete="off" novalidate>
+        <form class="panel preferences-panel" id="preferences-form" autocomplete="off" novalidate>
           <div class="panel-head">
             <div>
               <h2>Preferences</h2>
-              <p>How your status looks and behaves on Discord.</p>
             </div>
             <span class="saved-flag" id="preferences-saved">Saved</span>
           </div>
 
           <fieldset class="style-picker">
             <legend>Activity card layout</legend>
-            <p class="hint style-hint">Which line sits on top of your Discord activity card. The other line stays below, and this doesn't change what member lists show.</p>
+            <p class="hint style-hint">Which line sits on top of your Discord activity card.</p>
             <div class="style-options style-options--two">
               <label class="style-option">
                 <input type="radio" name="pref-card-layout" value="lyric">
                 <span class="style-card">
                   <span class="style-name">Lyric first</span>
-                  <span class="style-example">Current lyric on top, song and artist below.</span>
+                  <span class="style-example">Lyric on top, song below.</span>
                 </span>
               </label>
               <label class="style-option">
                 <input type="radio" name="pref-card-layout" value="song">
                 <span class="style-card">
                   <span class="style-name">Song first</span>
-                  <span class="style-example">Song and artist on top, current lyric below.</span>
+                  <span class="style-example">Song on top, lyric below.</span>
                 </span>
               </label>
             </div>
@@ -183,7 +151,7 @@
 
           <fieldset class="style-picker">
             <legend>Member-list status text</legend>
-            <p class="hint style-hint">What Discord shows after <b>“Listening to…”</b> in <b>server and DM member lists</b>. Pick this independently of the card layout above.</p>
+            <p class="hint style-hint">Shown after “Listening to…” in server and DM member lists.</p>
             <div class="style-options">
               <label class="style-option">
                 <input type="radio" name="pref-status-display" value="song">
@@ -249,9 +217,7 @@
               </div>
             </div>
 
-            <p class="preview-note" id="preview-note">Lyric first: the lyric stays on top, with the song below. Discord shows as much of each line as fits. Member lists show the lyric.</p>
-            <p class="hint preview-limit">The card layout changes which line is on top. Member-list status text only changes the line after “Listening to…” in <b>server and DM member lists</b>; your profile popout and the full activity card always show both lines like the preview above.</p>
-            <p class="hint preview-limit">Discord only shows activity buttons to <b>other people</b> viewing your profile, not on your own. The buttons in this preview open their links so you can check them.</p>
+            <p class="preview-note" id="preview-note">Lyric first: the lyric stays on top, with the song below. Member lists show the lyric.</p>
           </div>
 
           <label class="toggle">
@@ -262,24 +228,24 @@
           <label class="toggle">
             <input type="checkbox" id="pref-button">
             <span class="switch" aria-hidden="true"></span>
-            <span class="toggle-copy"><b>“Listen on Spotify” button</b><small>Adds the Spotify button alongside the always-present View in GitHub button.</small></span>
+            <span class="toggle-copy"><b>“Listen on Spotify” button</b><small>Adds a Spotify button next to View in GitHub.</small></span>
           </label>
           <label class="toggle">
             <input type="checkbox" id="pref-links">
             <span class="switch" aria-hidden="true"></span>
-            <span class="toggle-copy"><b>Clickable song and lyrics</b><small>Text and cover art link to the track on Spotify.</small></span>
+            <span class="toggle-copy"><b>Clickable song and lyrics</b><small>Link the text and cover art to Spotify.</small></span>
           </label>
 
           <div class="field two-col">
             <div>
               <label for="pref-instrumental">Instrumental text</label>
               <input id="pref-instrumental" type="text" maxlength="128" placeholder="♪ ♪">
-              <p class="hint">Shown in intros, breaks and instrumental songs.</p>
+              <p class="hint">Shown between lyrics and in instrumentals.</p>
             </div>
             <div>
               <label for="pref-delay">Lyric delay <span class="unit">ms</span></label>
               <input id="pref-delay" type="number" min="-5000" max="5000" step="100" inputmode="numeric" placeholder="0">
-              <p class="hint">Lyrics early? Add delay. Late? Subtract.</p>
+              <p class="hint">Positive shows lyrics later, negative earlier.</p>
             </div>
           </div>
 
@@ -287,7 +253,6 @@
             <button type="submit" class="btn btn-primary" id="save-preferences">Save preferences</button>
           </div>
         </form>
-        </div>
       </div>
 
       <div class="tab-panel" id="panel-statistics" role="tabpanel" aria-labelledby="tab-statistics" data-panel="statistics" hidden>
@@ -295,14 +260,14 @@
         <div class="panel-head">
           <div>
             <h2 id="stats-heading">Listening statistics</h2>
-            <p>Local counts of what you listen to on Spotify. They stay in your Lilt data folder.</p>
+            <p>Saved locally on this PC.</p>
           </div>
         </div>
 
         <label class="toggle stats-toggle">
           <input type="checkbox" id="pref-statistics">
           <span class="switch" aria-hidden="true"></span>
-          <span class="toggle-copy"><b>Record listening statistics</b><small>Counts plays, listening time, top artists and a short history in statistics.db. A song counts once it has played for five seconds. Nothing is uploaded.</small></span>
+          <span class="toggle-copy"><b>Record listening statistics</b><small>Counts songs after five seconds. Nothing is uploaded.</small></span>
         </label>
 
         <p class="stats-note" id="stats-note">Statistics are saved on this PC as you listen.</p>
@@ -327,7 +292,7 @@
         </div>
         <p class="stats-since" id="stats-since" hidden></p>
 
-        <p class="stats-empty" id="stats-empty">Nothing recorded yet. Play a song in the Spotify desktop app for at least five seconds and it will show up here.</p>
+        <p class="stats-empty" id="stats-empty">Nothing recorded yet. Play a song in Spotify for five seconds and it will show up here.</p>
 
         <div class="stats-cols" id="stats-cols" hidden>
           <div>
@@ -358,9 +323,12 @@
         <div class="panel-head">
           <div>
             <h2 id="diag-heading">Diagnostics</h2>
-            <p>A live look at whether Spotify, lyrics and Discord are working right now.</p>
+            <p>Live checks for Spotify, lyrics, Discord and statistics.</p>
           </div>
-          <span class="live-flag" id="diag-live">Live</span>
+          <div class="diag-tools">
+            <button type="button" class="btn btn-small" id="copy-diagnostics">Copy</button>
+            <span class="live-flag" id="diag-live">Live</span>
+          </div>
         </div>
 
         <ul class="check-list" id="diag-checks"></ul>
@@ -376,7 +344,7 @@
             <div class="panel-head">
               <div>
                 <h2 id="data-heading">Local data</h2>
-                <p>Where Lilt keeps everything. It stays on this PC, and updates keep this folder.</p>
+                <p>Kept on this PC and kept across updates.</p>
               </div>
             </div>
 
@@ -393,8 +361,11 @@
                 <dt>Statistics</dt>
                 <dd><code id="stats-path"></code></dd>
               </div>
+              <div>
+                <dt>Backups</dt>
+                <dd><code id="backup-dir"></code></dd>
+              </div>
             </dl>
-            <p class="hint">Replacing Lilt.exe for an update never touches this folder, so settings and statistics carry over.</p>
 
             <div class="data-actions">
               <h3>Reset local data</h3>
@@ -404,15 +375,156 @@
                 <button type="button" class="btn btn-small" id="clear-logs">Clear logs</button>
                 <button type="button" class="btn btn-small btn-danger" id="reset-everything">Reset everything…</button>
               </div>
-              <p class="hint reset-hint" id="reset-hint">Clear statistics keeps your settings and logs. Clear logs keeps your settings and statistics. Reset everything returns every setting to its default and deletes plays and logs.</p>
+              <p class="hint reset-hint" id="reset-hint">Clearing statistics keeps your settings and logs. Clearing logs keeps your statistics.</p>
             </div>
           </article>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" data-panel="settings" hidden>
+        <div class="settings-grid">
+          <div class="settings-col">
+            <form class="panel" id="connections-form" autocomplete="off" novalidate>
+              <div class="panel-head">
+                <div>
+                  <h2>Connections</h2>
+                </div>
+                <span class="saved-flag" id="connections-saved">Saved</span>
+              </div>
+
+              <div class="setup-card" id="setup-card" hidden>
+                <strong>Set up Lilt</strong>
+                <ol class="setup-steps">
+                  <li><a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Open the Discord Developer Portal <span aria-hidden="true">↗</span></a> and create a new application.</li>
+                  <li>Name it <b>Lilt</b> (or anything) and copy its <b>Application ID</b>.</li>
+                  <li>Paste the ID below, save, then play a song in the Spotify desktop app.</li>
+                </ol>
+              </div>
+
+              <div class="field">
+                <div class="field-label-row">
+                  <label for="discord-id">Discord Application ID</label>
+                  <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Developer Portal <span aria-hidden="true">↗</span></a>
+                </div>
+                <input id="discord-id" name="discord-id" type="text" inputmode="numeric" maxlength="21" placeholder="e.g. 123456789012345678" spellcheck="false">
+                <p class="hint">Discord shows “Listening to <i>your app name</i>”.</p>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="save-connections">Save changes</button>
+                <button type="button" class="btn btn-small" id="test-presence">Test Discord status</button>
+              </div>
+
+              <div class="panel-divider"></div>
+
+              <p class="spotify-note" id="spotify-note">Open the Spotify desktop app and play a song. No Spotify login or Premium needed.</p>
+            </form>
+
+            <section class="panel" aria-labelledby="updates-heading">
+              <div class="panel-head">
+                <div>
+                  <h2 id="updates-heading">Updates</h2>
+                  <p id="update-summary">Lilt checks GitHub releases for a newer version.</p>
+                </div>
+              </div>
+
+              <div class="update-card" id="update-card" data-status="idle">
+                <div class="update-copy">
+                  <strong id="update-title">Lilt 2.2.0</strong>
+                  <span id="update-detail">Ready to check for updates.</span>
+                </div>
+                <div class="update-progress" id="update-progress" hidden aria-hidden="true"><span id="update-progress-fill"></span></div>
+                <div class="tool-buttons">
+                  <button type="button" class="btn btn-small" id="update-check">Check for updates</button>
+                  <button type="button" class="btn btn-small btn-primary" id="update-download" hidden>Download update</button>
+                  <button type="button" class="btn btn-small btn-primary" id="update-install" hidden>Restart &amp; update</button>
+                  <a class="btn btn-small" id="update-release-link" target="_blank" rel="noreferrer" hidden>Release notes</a>
+                </div>
+              </div>
+
+              <label class="toggle">
+                <input type="checkbox" id="pref-auto-update">
+                <span class="switch" aria-hidden="true"></span>
+                <span class="toggle-copy"><b>Check for updates automatically</b><small>When Lilt starts and every few hours.</small></span>
+              </label>
+            </section>
+          </div>
+
+          <div class="settings-col">
+            <section class="panel" aria-labelledby="desktop-heading">
+              <div class="panel-head">
+                <div>
+                  <h2 id="desktop-heading">Desktop app</h2>
+                </div>
+              </div>
+
+              <div class="setting-list">
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <b>Start with Windows</b>
+                    <small id="startup-note">Open hidden in the tray when you sign in.</small>
+                  </div>
+                  <button type="button" class="btn btn-small setting-toggle" id="startup-toggle" role="switch" aria-checked="false" disabled>Off</button>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-copy" for="pref-open-on-play">
+                    <b>Open dashboard when a song starts</b>
+                    <small>Bring the Lilt window up by itself.</small>
+                  </label>
+                  <label class="switch-only">
+                    <input type="checkbox" id="pref-open-on-play">
+                    <span class="switch" aria-hidden="true"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <b>Discord presence</b>
+                    <small id="presence-setting-note">Pause without closing Lilt.</small>
+                  </div>
+                  <button type="button" class="btn btn-small setting-toggle" id="presence-toggle">Pause</button>
+                </div>
+              </div>
+
+              <div class="panel-divider"></div>
+
+              <div class="tool-buttons">
+                <button type="button" class="btn btn-small" id="reconnect-discord">Reconnect Discord</button>
+                <button type="button" class="btn btn-small" id="reconnect-spotify">Reconnect Spotify</button>
+                <a class="btn btn-small" id="open-browser-link" href="/" target="_blank" rel="noreferrer">Open in browser</a>
+                <button type="button" class="btn btn-small btn-danger" id="quit-lilt">Quit Lilt</button>
+              </div>
+            </section>
+
+            <section class="panel" aria-labelledby="help-heading">
+              <div class="panel-head">
+                <div>
+                  <h2 id="help-heading">Troubleshooting</h2>
+                </div>
+                <button type="button" class="btn btn-small" id="copy-diagnostics-settings">Copy diagnostics</button>
+              </div>
+              <p class="help-note" id="help-note">Everything Lilt needs is on this PC.</p>
+              <dl class="path-list compact">
+                <div>
+                  <dt>Version</dt>
+                  <dd id="about-version">2.2.0</dd>
+                </div>
+                <div>
+                  <dt>Data</dt>
+                  <dd><code id="settings-data-dir"></code></dd>
+                </div>
+                <div>
+                  <dt>Backups</dt>
+                  <dd><code id="settings-backup-dir"></code></dd>
+                </div>
+              </dl>
+            </section>
+          </div>
         </div>
       </div>
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">2.1.0</span></span>
+      <span>Lilt <span id="version">2.2.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

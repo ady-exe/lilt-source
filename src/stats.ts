@@ -1,5 +1,5 @@
-import { mkdirSync, rmSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Log } from './log.ts';
 import type { PlayerUpdate, Track } from './types.ts';
@@ -98,6 +98,8 @@ export function emptyListeningStats(): ListeningStats {
 
 export interface StatisticsServiceOptions {
   dbPath: string;
+  /** Folder outside the data folder that keeps safety copies of the database. */
+  backupDir?: string;
   log?: Log;
   now?: () => number;
   minPlayMs?: number;
@@ -105,7 +107,12 @@ export interface StatisticsServiceOptions {
   maxObservationGapMs?: number;
   topLimit?: number;
   historyLimit?: number;
+  /** How often an in-progress session is snapshotted into the backup folder. */
+  backupIntervalMs?: number;
 }
+
+/** How often the safety copy is refreshed while a song is still playing. */
+export const STATS_BACKUP_INTERVAL_MS = 30_000;
 
 interface ActiveSession {
   id: number;
@@ -197,6 +204,9 @@ class NewerSchemaError extends Error {}
  */
 export class StatisticsService {
   readonly dbPath: string;
+  readonly backupPath: string | null;
+  private readonly previousBackupPath: string | null;
+  private readonly backupIntervalMs: number;
   private readonly log: Log | null;
   private readonly now: () => number;
   private readonly minPlayMs: number;
@@ -204,6 +214,7 @@ export class StatisticsService {
   private readonly maxObservationGapMs: number;
   private readonly topLimit: number;
   private readonly historyLimit: number;
+  private lastBackupAt = 0;
 
   private db: DatabaseSync | null = null;
   private enabled = false;
@@ -219,6 +230,9 @@ export class StatisticsService {
 
   constructor(options: StatisticsServiceOptions) {
     this.dbPath = options.dbPath;
+    this.backupPath = options.backupDir ? join(options.backupDir, 'statistics.db') : null;
+    this.previousBackupPath = options.backupDir ? join(options.backupDir, 'statistics.prev.db') : null;
+    this.backupIntervalMs = options.backupIntervalMs ?? STATS_BACKUP_INTERVAL_MS;
     this.log = options.log ?? null;
     this.now = options.now ?? (() => Date.now());
     this.minPlayMs = options.minPlayMs ?? MIN_TRACKED_PLAY_MS;
@@ -295,6 +309,7 @@ export class StatisticsService {
       while (active.nextCheckpointMs <= active.listenedMs) active.nextCheckpointMs += this.checkpointMs;
       if (this.persistActive(active)) this.revision++;
     }
+    this.backupNow(false);
   }
 
   /** Finish the current play (if any) and close the database. */
@@ -347,6 +362,16 @@ export class StatisticsService {
         if (!this.db) throw error;
       }
       this.revision++;
+      this.backupNow(true);
+      // A deliberate clear should not leave the old plays in the previous
+      // safety generation either. The current backup is now the empty database.
+      if (this.previousBackupPath) {
+        try {
+          rmSync(this.previousBackupPath, { force: true });
+        } catch {
+          // Best effort; leaving a previous generation never restores it automatically.
+        }
+      }
       this.log?.info('Listening statistics cleared.');
     } catch (error) {
       this.log?.error('Could not reset listening statistics', error);
@@ -379,31 +404,143 @@ export class StatisticsService {
   // ---------------------------------------------------------------------------
 
   private open(): void {
+    mkdirSync(dirname(this.dbPath), { recursive: true });
+    let restored = false;
     try {
-      mkdirSync(dirname(this.dbPath), { recursive: true });
-      const db = new DatabaseSync(this.dbPath);
-      try {
-        db.exec('PRAGMA busy_timeout = 2000;');
-        this.migrate(db);
-        this.recoverUnfinishedPlays(db);
-      } catch (error) {
-        try {
-          db.close();
-        } catch {
-          // Ignore a second failure while cleaning up.
-        }
-        throw error;
-      }
-      this.db = db;
-      this.initError = null;
-      this.schemaTooNew = false;
-      this.writeFailureLogged = false;
+      const missing = !existsSync(this.dbPath) || statSync(this.dbPath).size === 0;
+      if (missing) restored = this.restoreFromBackup('statistics.db was missing');
+    } catch {
+      // If the size cannot be read, the normal open below reports the problem.
+    }
+
+    try {
+      this.openAndPrepare();
+      if (restored) this.log?.info('Listening statistics were restored from the safety backup.');
+      this.backupNow(true);
+      return;
     } catch (error) {
+      if (!(error instanceof NewerSchemaError) && !restored && this.restoreFromBackup(errorText(error))) {
+        try {
+          this.openAndPrepare();
+          this.log?.info('Listening statistics were restored from the safety backup after the database could not be opened.');
+          this.backupNow(true);
+          return;
+        } catch (retryError) {
+          error = retryError;
+        }
+      }
       this.db = null;
       this.schemaTooNew = error instanceof NewerSchemaError;
       this.initError = errorText(error);
       this.currentSchemaVersion = null;
       this.log?.warn(`Listening statistics are unavailable: ${this.initError}`);
+    }
+  }
+
+  private openAndPrepare(): void {
+    const db = new DatabaseSync(this.dbPath);
+    try {
+      db.exec('PRAGMA busy_timeout = 2000;');
+      this.migrate(db);
+      this.recoverUnfinishedPlays(db);
+    } catch (error) {
+      try {
+        db.close();
+      } catch {
+        // Ignore a second failure while cleaning up.
+      }
+      throw error;
+    }
+    this.db = db;
+    this.initError = null;
+    this.schemaTooNew = false;
+    this.writeFailureLogged = false;
+  }
+
+  /**
+   * Bring back the safety copy when statistics.db has gone missing or cannot
+   * be read. The damaged file is kept aside, never deleted.
+   */
+  private restoreFromBackup(reason: string): boolean {
+    const backup = this.backupPath;
+    if (!backup || !existsSync(backup)) return false;
+    try {
+      if (statSync(backup).size === 0) return false;
+      if (existsSync(this.dbPath)) {
+        const aside = `${this.dbPath}.damaged-${this.now()}`;
+        try {
+          renameSync(this.dbPath, aside);
+        } catch {
+          rmSync(this.dbPath, { force: true });
+        }
+      }
+      for (const suffix of ['-journal', '-wal', '-shm']) {
+        try {
+          rmSync(`${this.dbPath}${suffix}`, { force: true });
+        } catch {
+          // Leftovers are harmless once the main file is replaced.
+        }
+      }
+      copyFileSync(backup, this.dbPath);
+      this.log?.info(`Restoring statistics from the safety backup (${reason}).`);
+      return true;
+    } catch (error) {
+      this.log?.warn(`Could not restore statistics from the safety backup: ${errorText(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Save a consistent snapshot of the database into the backup folder.
+   * VACUUM INTO gives a compact, transactionally consistent copy without
+   * closing the live database. Keeps one previous generation as well.
+   */
+  backupNow(force = false): void {
+    const db = this.db;
+    const backup = this.backupPath;
+    if (!db || !backup || this.schemaTooNew) return;
+    const now = this.now();
+    if (!force && now - this.lastBackupAt < this.backupIntervalMs) return;
+    this.lastBackupAt = now;
+    const temporary = `${backup}.tmp`;
+    try {
+      mkdirSync(dirname(backup), { recursive: true });
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // VACUUM INTO below reports a useful error if it cannot replace it.
+      }
+      try {
+        db.exec(`VACUUM INTO '${temporary.replace(/'/g, "''")}'`);
+      } catch {
+        // COPY fallback is still a consistent snapshot between statements.
+        rmSync(temporary, { force: true });
+        copyFileSync(this.dbPath, temporary);
+      }
+      if (this.previousBackupPath) {
+        try {
+          if (existsSync(backup)) {
+            rmSync(this.previousBackupPath, { force: true });
+            copyFileSync(backup, this.previousBackupPath);
+          }
+        } catch {
+          // Keeping the previous generation is best effort.
+        }
+      }
+      try {
+        renameSync(temporary, backup);
+      } catch {
+        // Windows can refuse a replace if a scanner holds the file; retry once.
+        rmSync(backup, { force: true });
+        renameSync(temporary, backup);
+      }
+    } catch (error) {
+      this.log?.warn(`Could not update the statistics safety backup: ${errorText(error)}`);
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Best effort.
+      }
     }
   }
 
@@ -545,6 +682,7 @@ export class StatisticsService {
       this.recordWriteFailure('Could not finish a listening statistics entry', error);
     }
     this.revision++;
+    this.backupNow(true);
   }
 
   private recordWriteFailure(message: string, error: unknown): void {

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { ArtworkService } from './artwork.ts';
 import {
   CARD_LAYOUT_VALUES,
@@ -28,17 +29,21 @@ import { LyricGrouper } from './presence/planner.ts';
 import { PresencePublisher, type PublisherStatus } from './presence/publisher.ts';
 import { DashboardServer, type DashboardAssets } from './server/server.ts';
 import { SpotifyLinkService } from './spotifyLink.ts';
+import { StartupSetting, type StartupStatus } from './startup.ts';
 import { emptyListeningStats, STATS_SCHEMA_VERSION, StatisticsService, type ListeningStats } from './stats.ts';
 import type { Store } from './store.ts';
 import { trackKey } from './track.ts';
 import type {
   CurrentLyrics,
   DiscordStatus,
+  PlaybackAction,
+  PlaybackControls,
   PlaybackSnapshot,
   PlayerUpdate,
   SpotifyStatus,
   Track,
 } from './types.ts';
+import { UpdateService, type HostUpdateState, type UpdateInstallPlan, type UpdateState } from './update.ts';
 import { APP_VERSION } from './version.ts';
 
 export const DEFAULT_DASHBOARD_PORT = 43820;
@@ -49,6 +54,19 @@ const LYRIC_RETRY_MS = 20_000;
 const ARTWORK_RETRY_MS = 3000;
 const MAX_ARTWORK_RETRIES = 2;
 const TEST_PRESENCE_MS = 8000;
+
+const NO_CONTROLS: PlaybackControls = { playPause: false, next: false, previous: false, seek: false };
+const PLAYBACK_ACTIONS: readonly PlaybackAction[] = ['playPause', 'next', 'previous'];
+
+function defaultUpdateDir(store: Store): string {
+  const env = process.env.LILT_UPDATE_DIR;
+  if (env) return env;
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA;
+    if (local) return join(local, 'Lilt', 'updates');
+  }
+  return join(store.dir, 'updates');
+}
 
 /** Sample song shown in the dashboard's Discord preview while nothing plays. */
 const PREVIEW_TRACK: Track = {
@@ -86,6 +104,10 @@ export interface LiltAppOptions {
   playbackSource?: PlaybackSource;
   /** Called (on the next turn) after the desktop app asks Lilt to quit. */
   onQuitRequested?: () => void;
+  /** Lets tests replace the update checker/downloader. */
+  updates?: UpdateService;
+  /** Lets tests replace the Start with Windows reader/writer. */
+  startup?: StartupSetting;
 }
 
 type DesiredUpdate = { kind: 'set'; value: ActivityResult | null } | { kind: 'hold' };
@@ -116,6 +138,7 @@ export interface DashboardState {
     positionMs: number;
     durationMs: number;
     lyrics: ReturnType<typeof lyricDisplayFor>;
+    controls: PlaybackControls;
   } | null;
   /** How the status looks for every card layout and member-list status text. */
   discordPreviews: Record<CardLayout, Record<StatusDisplay, DiscordPreview>>;
@@ -123,6 +146,25 @@ export interface DashboardState {
   statistics: ListeningStats;
   /** Live health checks and the newest log lines. */
   diagnostics: DiagnosticsReport;
+  /** The separate safety-copy folder (Documents\Lilt Backups by default). */
+  backupDir: string;
+  /** Per-user Start with Windows entry, shared with the tray menu. */
+  startup: StartupStatus;
+  /** In-app update checker and downloader. */
+  update: UpdateState;
+}
+
+/** Small, cheap snapshot the desktop host polls for the tray and updater. */
+export interface HostState {
+  version: string;
+  playing: boolean;
+  isPlaying: boolean;
+  title: string | null;
+  artist: string | null;
+  presencePaused: boolean;
+  openOnPlay: boolean;
+  quitRequested: boolean;
+  update: HostUpdateState;
 }
 
 /**
@@ -147,6 +189,10 @@ export class LiltApp {
   /** Opened in start(), once this process owns the dashboard port. */
   private stats: StatisticsService | null = null;
   private readonly server: DashboardServer;
+  private readonly startup: StartupSetting;
+  private readonly updates: UpdateService;
+  private readonly hosted: boolean;
+  private hostQuitRequested = false;
 
   private config: AppConfig;
   private discord: DiscordIpc | null = null;
@@ -207,8 +253,24 @@ export class LiltApp {
       onUpdate: (update) => this.onPlayerUpdate(update),
       onStatus: (status) => this.onPlayerStatus(status),
       nowEpoch: this.nowEpoch,
+      nowMonotonic: this.nowMono,
       log: this.log,
     });
+
+    this.hosted = process.env.LILT_HOSTED === '1';
+    this.startup = options.startup ?? new StartupSetting();
+    const autoUpdate = process.env.LILT_UPDATE_CHECK === '1';
+    this.updates =
+      options.updates ??
+      new UpdateService({
+        currentVersion: APP_VERSION,
+        downloadDir: defaultUpdateDir(this.store),
+        fetchImpl: this.fetchImpl,
+        log: this.log,
+        now: this.nowEpoch,
+        autoCheck: () => autoUpdate && this.config.autoUpdateCheck,
+        apiUrl: process.env.LILT_UPDATE_API_URL || undefined,
+      });
 
     this.server = new DashboardServer(
       {
@@ -217,9 +279,19 @@ export class LiltApp {
         reconnectDiscord: () => this.reconnectDiscord(),
         testPresence: () => this.testPresence(),
         seekPlayback: (input) => this.seekPlayback(input),
+        controlPlayback: (input) => this.controlPlayback(input),
+        reconnectSpotify: () => this.reconnectSpotify(),
         resetLocalData: (input) => this.resetLocalData(input),
         setPresencePaused: (input) => this.setPresencePaused(input),
+        setStartup: (input) => this.setStartup(input),
+        checkForUpdates: () => this.checkForUpdates(),
+        downloadUpdate: () => this.downloadUpdate(),
+        installUpdate: () => this.installUpdate(),
+        cancelUpdateInstall: (input) => this.cancelUpdateInstall(input),
+        getUpdatePlan: () => this.updates.getInstallPlan(),
+        getHostState: () => this.getHostState(),
         requestQuit: () => this.requestQuit(),
+        requestStop: () => this.requestStop(),
       },
       { port: options.port ?? resolveDashboardPort(), log: this.log, assets: options.assets },
     );
@@ -238,6 +310,7 @@ export class LiltApp {
     // launch that just opens the running dashboard never touches the database.
     const stats = new StatisticsService({
       dbPath: this.store.statsPath,
+      backupDir: this.store.backupDir,
       log: this.log,
       now: this.nowEpoch,
     });
@@ -248,6 +321,7 @@ export class LiltApp {
     this.tickTimer = setInterval(() => this.tick(), TICK_MS);
     this.bindDiscord();
     this.player.start();
+    this.updates.start();
     this.tick();
 
     this.log.info(`Lilt ${APP_VERSION} is running. Dashboard: ${this.server.url}`);
@@ -263,6 +337,7 @@ export class LiltApp {
     }
     this.player.stop();
     this.clearPlayback();
+    this.updates.stop();
     this.stats?.stop(this.nowEpoch());
     this.stats = null;
 
@@ -305,6 +380,9 @@ export class LiltApp {
 
     if (next.discordClientId !== previous.discordClientId) {
       this.bindDiscord();
+    }
+    if (next.autoUpdateCheck !== previous.autoUpdateCheck) {
+      this.updates.refreshSchedule();
     }
 
     this.tick();
@@ -350,6 +428,7 @@ export class LiltApp {
       const next: AppConfig = { ...DEFAULT_CONFIG };
       try {
         this.store.saveConfig(next);
+        this.store.clearConfigHistory();
       } catch (error) {
         this.log.error('Could not reset settings', error);
         throw new UserError('Could not reset settings. Check that the Lilt data folder is writable.');
@@ -358,6 +437,7 @@ export class LiltApp {
       stats.setEnabled(next.statistics, now);
       this.store.ensureDataVersion(STATS_SCHEMA_VERSION);
       if (next.discordClientId !== previous.discordClientId) this.bindDiscord();
+      this.updates.refreshSchedule();
       this.log.info('All local data was reset. Settings are back to defaults and statistics are recording again.');
       this.tick();
       return;
@@ -405,11 +485,106 @@ export class LiltApp {
     this.tick();
   }
 
-  /** Ask the app to shut down cleanly; the caller (main.ts) owns process exit. */
+  /**
+   * Quit from the dashboard or a script. In the desktop app the host owns the
+   * tray icon, so it is asked to shut everything down (and stop this service
+   * with /api/app/stop). Running standalone, the service can stop itself.
+   */
   private requestQuit(): void {
+    if (this.hosted) {
+      if (this.hostQuitRequested) return;
+      this.hostQuitRequested = true;
+      this.log.info('Quit requested from the dashboard.');
+      return;
+    }
+    this.requestStop();
+  }
+
+  /** Ask the background service to shut down cleanly; main.ts owns process exit. */
+  private requestStop(): void {
     this.log.info('Quit requested from the desktop app.');
     const onQuitRequested = this.onQuitRequested;
     if (onQuitRequested) setImmediate(onQuitRequested);
+  }
+
+  /** Switch Spotify playback from the dashboard or the tray playback menu. */
+  private async controlPlayback(input: unknown): Promise<void> {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new UserError('Send the playback action as a JSON object.');
+    }
+    const action = (input as Record<string, unknown>).action;
+    if (typeof action !== 'string' || !(PLAYBACK_ACTIONS as readonly string[]).includes(action)) {
+      throw new UserError('Choose play/pause, next or previous.');
+    }
+    try {
+      await this.player.control(action as PlaybackAction);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log.warn(`Playback command failed: ${detail}`);
+      const message = /^(Spotify|Could not|Lilt)/.test(detail) ? detail : `Could not control Spotify: ${detail}`;
+      throw new UserError(message);
+    }
+    this.log.info(action === 'playPause' ? 'Play/pause sent to Spotify.' : action === 'next' ? 'Skipped to the next track.' : 'Went back to the previous track.');
+    this.tick();
+  }
+
+  /** Restart the Windows media helper, for example after Spotify was restarted. */
+  private reconnectSpotify(): void {
+    this.log.info('Reconnecting to Spotify...');
+    this.player.restart();
+    this.tick();
+  }
+
+  private setStartup(input: unknown): StartupStatus {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new UserError('Send the Start with Windows choice as a JSON object.');
+    }
+    const enabled = (input as Record<string, unknown>).enabled;
+    if (typeof enabled !== 'boolean') throw new UserError('Start with Windows must be true or false.');
+    const status = this.startup.setEnabled(enabled);
+    this.log.info(enabled ? 'Start with Windows enabled.' : 'Start with Windows disabled.');
+    return status;
+  }
+
+  private async checkForUpdates(): Promise<void> {
+    await this.updates.check(true);
+  }
+
+  private async downloadUpdate(): Promise<void> {
+    try {
+      await this.updates.download();
+    } catch (error) {
+      if (error instanceof UserError) throw error;
+      this.log.warn(`Update download failed: ${error instanceof Error ? error.message : String(error)}`);
+      throw new UserError("The update couldn't be downloaded. Check your internet connection and try again.");
+    }
+  }
+
+  private installUpdate(): void {
+    this.updates.requestInstall();
+    this.tick();
+  }
+
+  private cancelUpdateInstall(input: unknown): void {
+    const message = typeof input === 'object' && input !== null && !Array.isArray(input)
+      ? (input as Record<string, unknown>).error
+      : '';
+    this.updates.cancelInstall(typeof message === 'string' ? message : '');
+  }
+
+  private getHostState(): HostState {
+    const snapshot = this.playback;
+    return {
+      version: APP_VERSION,
+      playing: Boolean(snapshot),
+      isPlaying: Boolean(snapshot?.isPlaying),
+      title: snapshot?.track.title ?? null,
+      artist: snapshot?.track.artist ?? null,
+      presencePaused: this.presencePaused,
+      openOnPlay: this.config.openOnPlay,
+      quitRequested: this.hostQuitRequested,
+      update: this.updates.getHostState(),
+    };
   }
 
   private async seekPlayback(input: unknown): Promise<void> {
@@ -819,6 +994,7 @@ export class LiltApp {
         positionMs,
         durationMs: track.durationMs,
         lyrics: display,
+        controls: snapshot.controls ? { ...snapshot.controls } : { ...NO_CONTROLS },
       };
       const line = this.currentLine(lyrics, display, track, lyricPositionMs, nowEpoch, snapshot.isPlaying);
       previewInput = {
@@ -905,6 +1081,9 @@ export class LiltApp {
       discordPreviews,
       statistics,
       diagnostics,
+      backupDir: this.store.backupDir,
+      startup: this.startup.getStatus(),
+      update: this.updates.getState(),
     };
   }
 }

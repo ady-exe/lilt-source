@@ -47,6 +47,24 @@ namespace LiltDesktop
             string showName = ShowEventName + suffix;
             string quitName = QuitEventName + suffix;
 
+            if (HasFlag(args, "--startup"))
+            {
+                // Used by the Settings tab to change the same per-user Run entry
+                // as the tray menu, without starting a second copy of Lilt.
+                string mode = ArgValue(args, "--startup");
+                bool enable = string.Equals(mode, "on", StringComparison.OrdinalIgnoreCase);
+                return StartupRegistry.SetEnabled(enable) ? 0 : 1;
+            }
+
+            if (HasFlag(args, "--apply-update"))
+            {
+                // A freshly downloaded Lilt.exe swaps itself in and restarts Lilt.
+                string oldPidText = ArgValue(args, "--apply-update");
+                string updateTarget = ArgValue(args, "--update-target");
+                if (string.IsNullOrEmpty(oldPidText) || string.IsNullOrEmpty(updateTarget)) return 1;
+                return SelfUpdater.ApplyUpdate(oldPidText, updateTarget);
+            }
+
             if (HasFlag(args, "--quit"))
             {
                 // Ask a running Lilt window to quit cleanly (used by scripts and tests).
@@ -120,6 +138,18 @@ namespace LiltDesktop
             }
             return false;
         }
+
+        private static string ArgValue(string[] args, string flag)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i + 1 < args.Length ? args[i + 1] : "";
+                }
+            }
+            return "";
+        }
     }
 
     internal static class LiltShell
@@ -156,6 +186,7 @@ namespace LiltDesktop
             Directory.CreateDirectory(dir);
             supportDir = dir;
             Extract("lilt.backend.exe", Path.Combine(dir, "LiltBackend.exe"));
+            Extract("lilt.media.exe", Path.Combine(dir, "LiltMedia.exe"));
             Extract("lilt.webview2.core.dll", Path.Combine(dir, "Microsoft.Web.WebView2.Core.dll"));
             Extract("lilt.webview2.winforms.dll", Path.Combine(dir, "Microsoft.Web.WebView2.WinForms.dll"));
             Extract("lilt.webview2.loader.dll", Path.Combine(dir, "WebView2Loader.dll"));
@@ -185,7 +216,16 @@ namespace LiltDesktop
             {
                 if (input == null) throw new InvalidOperationException("Missing embedded file: " + resourceName);
                 FileInfo existing = new FileInfo(destPath);
-                if (existing.Exists && existing.Length == input.Length) return;
+                bool upToDate = existing.Exists && existing.Length == input.Length;
+                if (upToDate)
+                {
+                    // A rebuilt host with the same version (development/test builds)
+                    // must refresh its extracted files too, even if the new file
+                    // happens to have exactly the same length.
+                    try { upToDate = existing.LastWriteTimeUtc >= File.GetLastWriteTimeUtc(Application.ExecutablePath); }
+                    catch { upToDate = false; }
+                }
+                if (upToDate) return;
                 string temp = destPath + ".tmp-" + Process.GetCurrentProcess().Id.ToString();
                 using (FileStream output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {

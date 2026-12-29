@@ -437,6 +437,8 @@ test('LiltApp serves the dashboard and runs the whole Spotify desktop → lyrics
     statusDisplay: 'app',
     cardLayout: 'song',
     statistics: true,
+    autoUpdateCheck: true,
+    openOnPlay: false,
   });
   assert.equal(prefs.nowPlaying?.lyrics.line, 'First sung line');
   // A song-first card with app-name member status: the card lines follow the

@@ -1,5 +1,5 @@
 import { clampPosition } from '../nowPlaying.ts';
-import type { PlayerUpdate, Track } from '../types.ts';
+import type { PlaybackControls, PlaybackSnapshot, PlayerUpdate, Track } from '../types.ts';
 
 /** How often the PowerShell helper reads the Windows media session. */
 export const SMTC_POLL_MS = 250;
@@ -21,6 +21,11 @@ export interface SmtcSample {
   durationMs: number;
   /** Unix time in milliseconds when the helper took the sample. */
   sampledAt: number;
+  /** Timeline anchor reported by the native helper; lets the player spot stale samples after a seek. */
+  rawPositionMs?: number;
+  timelineUpdatedAt?: number;
+  /** Which transport controls Spotify says are available right now. */
+  controls?: PlaybackControls;
 }
 
 export type SmtcEvent =
@@ -95,19 +100,31 @@ export function parseSmtcLine(line: string): SmtcEvent | null {
   else if (status === 'playing') state = 'playing';
   else state = 'paused';
 
-  return {
-    kind: 'sample',
-    sample: {
-      found: true,
-      state,
-      title,
-      artist,
-      album: text(raw.album),
-      positionMs,
-      durationMs,
-      sampledAt,
-    },
+  const result: SmtcSample = {
+    found: true,
+    state,
+    title,
+    artist,
+    album: text(raw.album),
+    positionMs,
+    durationMs,
+    sampledAt,
   };
+  if (typeof raw.rawPositionMs === 'number' && Number.isFinite(raw.rawPositionMs)) {
+    result.rawPositionMs = Math.round(raw.rawPositionMs);
+  }
+  if (typeof raw.timelineUpdatedAt === 'number' && Number.isFinite(raw.timelineUpdatedAt)) {
+    result.timelineUpdatedAt = Math.round(raw.timelineUpdatedAt);
+  }
+  if (isRecord(raw.controls)) {
+    result.controls = {
+      playPause: raw.controls.playPause === true,
+      next: raw.controls.next === true,
+      previous: raw.controls.previous === true,
+      seek: raw.controls.seek === true,
+    };
+  }
+  return { kind: 'sample', sample: result };
 }
 
 /** A Spotify search link for the song; SMTC does not expose track IDs. */
@@ -138,15 +155,14 @@ export function updateFromSample(sample: SmtcSample, measuredAt: number): Player
     isLocal: false,
   };
 
-  return {
-    kind: 'track',
-    snapshot: {
-      track,
-      isPlaying: sample.state === 'playing',
-      progressMs: clampPosition(sample.positionMs, sample.durationMs),
-      measuredAt,
-    },
+  const snapshot: PlaybackSnapshot = {
+    track,
+    isPlaying: sample.state === 'playing',
+    progressMs: clampPosition(sample.positionMs, sample.durationMs),
+    measuredAt,
   };
+  if (sample.controls) snapshot.controls = { ...sample.controls };
+  return { kind: 'track', snapshot };
 }
 
 /**
@@ -363,4 +379,82 @@ try {
 export function smtcSeekScript(positionMs: number): string {
   const safeMs = Number.isFinite(positionMs) ? Math.max(0, Math.round(positionMs)) : 0;
   return SEEK_SCRIPT.replace(SEEK_SENTINEL, String(safeMs));
+}
+
+/**
+ * One-shot fallback for play/pause, next and previous when the native media
+ * helper is not available (for example when running the service from source).
+ */
+const ACTION_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+
+function Send-ActionResult($value) {
+  [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress -Depth 4))
+  [Console]::Out.Flush()
+}
+
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' } | Select-Object -First 1)
+
+  function Await-Result($operation, $resultType) {
+    $task = $asTask.MakeGenericMethod($resultType).Invoke($null, @($operation))
+    $task.Wait(-1) | Out-Null
+    return $task.Result
+  }
+
+  $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
+  $manager = Await-Result ($managerType::RequestAsync()) $managerType
+  $session = $null
+  foreach ($candidate in $manager.GetSessions()) {
+    $appId = [string]$candidate.SourceAppUserModelId
+    if ($appId -and $appId.ToLowerInvariant().Contains('spotify')) { $session = $candidate; break }
+  }
+  if ($null -eq $session) {
+    Send-ActionResult @{ ok = $false; error = 'Spotify is not open in the desktop app.' }
+    exit 0
+  }
+
+  $action = '__ACTION__'
+  $done = $false
+  if ($action -eq 'playPause') {
+    $done = Await-Result ($session.TryTogglePlayPauseAsync()) ([System.Boolean])
+  } elseif ($action -eq 'next') {
+    $done = Await-Result ($session.TrySkipNextAsync()) ([System.Boolean])
+  } elseif ($action -eq 'previous') {
+    $done = Await-Result ($session.TrySkipPreviousAsync()) ([System.Boolean])
+  }
+  if ($done) {
+    Send-ActionResult @{ ok = $true; done = $true }
+  } else {
+    Send-ActionResult @{ ok = $true; done = $false }
+  }
+} catch {
+  Send-ActionResult @{ ok = $false; error = $_.Exception.Message }
+}
+`;
+
+export function smtcActionScript(action: string): string {
+  const safe = action === 'next' || action === 'previous' ? action : 'playPause';
+  return ACTION_SCRIPT.replace('__ACTION__', safe);
+}
+
+export function parseSmtcActionLine(line: string): SmtcSeekResult | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isRecord(raw)) return null;
+  if (raw.ok === true && raw.done === true) return { ok: true };
+  if (raw.ok === true && raw.done === false) {
+    return { ok: false, error: 'Spotify did not accept that playback command.' };
+  }
+  if (raw.ok === false) {
+    return { ok: false, error: text(raw.error) || 'Could not control Spotify.' };
+  }
+  return null;
 }

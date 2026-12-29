@@ -10,6 +10,15 @@ export interface Track {
   isLocal: boolean;
 }
 
+export interface PlaybackControls {
+  playPause: boolean;
+  next: boolean;
+  previous: boolean;
+  seek: boolean;
+}
+
+export type PlaybackAction = 'playPause' | 'next' | 'previous';
+
 export interface PlaybackSnapshot {
   track: Track;
   isPlaying: boolean;
@@ -21,6 +30,8 @@ export interface PlaybackSnapshot {
    * system wall clock is adjusted.
    */
   measuredAt: number;
+  /** Present when the playback source can report Spotify's transport buttons. */
+  controls?: PlaybackControls;
 }
 
 export type PlayerUpdate =

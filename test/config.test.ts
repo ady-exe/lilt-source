@@ -27,6 +27,8 @@ test('DEFAULT_CONFIG has sensible defaults', () => {
     statusDisplay: 'lyric',
     cardLayout: 'lyric',
     statistics: true,
+    autoUpdateCheck: true,
+    openOnPlay: false,
   });
 });
 
@@ -56,6 +58,8 @@ test('normalizeConfig falls back to defaults for missing or broken data', () => 
     statusDisplay: 'lyric',
     cardLayout: 'lyric',
     statistics: true,
+    autoUpdateCheck: true,
+    openOnPlay: false,
   });
 
   // Statistics are on by default for existing configs, and can be turned off.
@@ -130,6 +134,8 @@ test('validateConfigPatch accepts a full, valid update', () => {
     statusDisplay: 'app',
     cardLayout: 'song',
     statistics: false,
+    autoUpdateCheck: false,
+    openOnPlay: true,
   });
   assert.deepEqual(patch, {
     discordClientId: DISCORD_ID,
@@ -141,7 +147,11 @@ test('validateConfigPatch accepts a full, valid update', () => {
     statusDisplay: 'app',
     cardLayout: 'song',
     statistics: false,
+    autoUpdateCheck: false,
+    openOnPlay: true,
   });
+  assert.equal(patch.autoUpdateCheck, false);
+  assert.equal(patch.openOnPlay, true);
 });
 
 test('validateConfigPatch allows clearing the ID and resetting the instrumental text', () => {

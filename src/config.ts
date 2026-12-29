@@ -40,6 +40,10 @@ export interface AppConfig {
   cardLayout: CardLayout;
   /** Keep local listening statistics in the data folder. Off means nothing is recorded. */
   statistics: boolean;
+  /** Check GitHub for a newer Lilt automatically and notify when one is out. */
+  autoUpdateCheck: boolean;
+  /** Bring the Lilt window up by itself when a song starts playing. */
+  openOnPlay: boolean;
 }
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -52,6 +56,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   statusDisplay: DEFAULT_STATUS_DISPLAY,
   cardLayout: DEFAULT_CARD_LAYOUT,
   statistics: true,
+  autoUpdateCheck: true,
+  openOnPlay: false,
 };
 
 function isStatusDisplay(value: unknown): value is StatusDisplay {
@@ -123,6 +129,8 @@ export function normalizeConfig(raw: unknown): AppConfig {
     statusDisplay,
     cardLayout: migrateCardLayout(raw.cardLayout, statusDisplay),
     statistics: typeof raw.statistics === 'boolean' ? raw.statistics : DEFAULT_CONFIG.statistics,
+    autoUpdateCheck: typeof raw.autoUpdateCheck === 'boolean' ? raw.autoUpdateCheck : DEFAULT_CONFIG.autoUpdateCheck,
+    openOnPlay: typeof raw.openOnPlay === 'boolean' ? raw.openOnPlay : DEFAULT_CONFIG.openOnPlay,
   };
 }
 
@@ -143,7 +151,7 @@ export function validateConfigPatch(input: unknown): Partial<AppConfig> {
     patch.discordClientId = value;
   }
 
-  for (const key of ['showWhenPaused', 'listenButton', 'links', 'statistics'] as const) {
+  for (const key of ['showWhenPaused', 'listenButton', 'links', 'statistics', 'autoUpdateCheck', 'openOnPlay'] as const) {
     if (key in input) {
       if (typeof input[key] !== 'boolean') throw new UserError(`${key} must be true or false.`);
       patch[key] = input[key];

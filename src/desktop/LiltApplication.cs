@@ -23,19 +23,26 @@ namespace LiltDesktop
         private readonly EventWaitHandle quitEvent;
         private readonly string dataDir;
         private readonly string webViewDataDir;
+        private readonly string updateDir;
         private readonly string dashboardUrl;
         private readonly int port;
         private readonly Icon appIcon;
         private readonly NotifyIcon tray;
         private readonly ContextMenuStrip menu;
         private readonly ToolStripMenuItem openItem;
+        private readonly ToolStripMenuItem playbackMenu;
+        private readonly ToolStripMenuItem playPauseItem;
+        private readonly ToolStripMenuItem nextTrackItem;
+        private readonly ToolStripMenuItem previousTrackItem;
         private readonly ToolStripMenuItem pauseItem;
         private readonly ToolStripMenuItem reconnectItem;
         private readonly ToolStripMenuItem browserItem;
         private readonly ToolStripMenuItem startupItem;
+        private readonly ToolStripMenuItem updateItem;
         private readonly ToolStripMenuItem quitItem;
         private readonly System.Windows.Forms.Timer timer;
         private readonly System.Windows.Forms.Timer startupTimer;
+        private readonly System.Windows.Forms.Timer disposeWindowTimer;
         private BackendService backend;
         private BrowserWindow window;
         private bool backendRunning;
@@ -47,6 +54,14 @@ namespace LiltDesktop
         private bool startupFailed;
         private bool pendingShow;
         private bool pendingBrowser;
+        private bool updating;
+        private int backendRestartAttempts;
+        private int nextBackendRestartAt;
+        private bool backendRestartBalloonShown;
+        private bool hostPollInitialized;
+        private bool hostWasPlaying;
+        private string hostLastTrack = "";
+        private string lastUpdateVersion = "";
 
         public LiltApplication(string[] args, string appDir, string localBase, EventWaitHandle showEvent, EventWaitHandle quitEvent)
         {
@@ -60,6 +75,7 @@ namespace LiltDesktop
             // A test/development instance suffix also gets its own WebView2 profile,
             // so it can run beside an installed Lilt without sharing the browser cache.
             string webViewDirName = "WebView2";
+            string updateDirName = "updates";
             string suffix = Environment.GetEnvironmentVariable("LILT_INSTANCE_SUFFIX");
             if (!string.IsNullOrEmpty(suffix))
             {
@@ -69,9 +85,14 @@ namespace LiltDesktop
                     char c = suffix[i];
                     if (char.IsLetterOrDigit(c) || c == '-' || c == '_') safe.Append(c);
                 }
-                if (safe.Length > 0) webViewDirName = "WebView2-" + safe.ToString();
+                if (safe.Length > 0)
+                {
+                    webViewDirName = "WebView2-" + safe.ToString();
+                    updateDirName = "updates-" + safe.ToString();
+                }
             }
             this.webViewDataDir = Path.Combine(localBase, webViewDirName);
+            this.updateDir = Path.Combine(localBase, updateDirName);
 
             bool startInBrowser = HasFlag(args, "--browser");
             bool startHidden = startInBrowser || HasFlag(args, "--tray") || HasFlag(args, "--minimized") || HasFlag(args, "--no-open")
@@ -86,9 +107,22 @@ namespace LiltDesktop
             this.menu = new ContextMenuStrip();
             this.openItem = new ToolStripMenuItem("Open Lilt");
             try { this.openItem.Font = new Font(this.openItem.Font, FontStyle.Bold); } catch { }
-            this.openItem.Click += delegate { ShowMainWindow(); };
+            this.openItem.Click += delegate { ShowMainWindow(null); };
             this.menu.Items.Add(this.openItem);
             this.menu.Items.Add(new ToolStripSeparator());
+
+            this.playbackMenu = new ToolStripMenuItem("Spotify playback");
+            this.playbackMenu.Enabled = false;
+            this.playPauseItem = new ToolStripMenuItem("Play");
+            this.playPauseItem.Click += delegate { SendPlayback("playPause"); };
+            this.nextTrackItem = new ToolStripMenuItem("Next track");
+            this.nextTrackItem.Click += delegate { SendPlayback("next"); };
+            this.previousTrackItem = new ToolStripMenuItem("Previous track");
+            this.previousTrackItem.Click += delegate { SendPlayback("previous"); };
+            this.playbackMenu.DropDownItems.Add(this.playPauseItem);
+            this.playbackMenu.DropDownItems.Add(this.nextTrackItem);
+            this.playbackMenu.DropDownItems.Add(this.previousTrackItem);
+            this.menu.Items.Add(this.playbackMenu);
 
             this.pauseItem = new ToolStripMenuItem("Pause Discord presence");
             this.pauseItem.Click += delegate { TogglePresence(); };
@@ -108,6 +142,14 @@ namespace LiltDesktop
             this.startupItem.Click += delegate { ToggleStartup(); };
             this.menu.Items.Add(this.startupItem);
 
+            this.updateItem = new ToolStripMenuItem("Check for updates...");
+            this.updateItem.Click += delegate { ShowSettingsWindow(); };
+            this.menu.Items.Add(this.updateItem);
+            this.menu.Opening += delegate
+            {
+                try { this.startupItem.Checked = StartupRegistry.IsEnabled(); } catch { }
+            };
+
             this.menu.Items.Add(new ToolStripSeparator());
             this.quitItem = new ToolStripMenuItem("Quit Lilt");
             this.quitItem.Click += delegate { ExitApplication(); };
@@ -118,9 +160,18 @@ namespace LiltDesktop
             this.tray.Text = "Lilt - lyrics on your Discord status";
             this.tray.ContextMenuStrip = this.menu;
             this.tray.Visible = true;
-            this.tray.DoubleClick += delegate { ShowMainWindow(); };
+            this.tray.DoubleClick += delegate { ShowMainWindow(null); };
 
             try { SystemEvents.SessionEnding += OnSessionEnding; } catch { }
+
+            // WebView2 is torn down shortly after the window hides or minimizes.
+            this.disposeWindowTimer = new System.Windows.Forms.Timer();
+            this.disposeWindowTimer.Interval = 120;
+            this.disposeWindowTimer.Tick += delegate
+            {
+                disposeWindowTimer.Stop();
+                DisposeHiddenWindow();
+            };
 
             this.timer = new System.Windows.Forms.Timer();
             this.timer.Interval = 500;
@@ -181,7 +232,7 @@ namespace LiltDesktop
             if (pendingShow)
             {
                 pendingShow = false;
-                ShowMainWindow();
+                ShowMainWindow(null);
             }
             else if (pendingBrowser)
             {
@@ -201,7 +252,8 @@ namespace LiltDesktop
                     backend = null;
                 }
                 string backendExe = Path.Combine(appDir, "LiltBackend.exe");
-                backend = new BackendService(backendExe, port);
+                string helperExe = Path.Combine(appDir, "LiltMedia.exe");
+                backend = new BackendService(backendExe, port, helperExe, updateDir);
                 HostLog.Write("Starting background service: " + backendExe);
                 backend.Start();
                 if (!backend.WaitForHealthy(20000))
@@ -245,13 +297,18 @@ namespace LiltDesktop
             if (backend != null && backend.ExitedUnexpectedly) backend.ConsumeUnexpectedExit();
             backendRunning = false;
             bool ok = StartBackend();
-            if (ok && window != null && !window.IsDisposed) window.LoadDashboard();
+            if (ok)
+            {
+                backendRestartAttempts = 0;
+                backendRestartBalloonShown = false;
+                if (window != null && !window.IsDisposed) window.LoadDashboard();
+            }
             return ok;
         }
 
-        private void ShowMainWindow()
+        private void ShowMainWindow(string fragment)
         {
-            if (exiting) return;
+            if (exiting || updating) return;
             if (!EnsureBackendRunning())
             {
                 MessageBox.Show(BackendFailureText(), HostInfo.WindowTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -262,18 +319,20 @@ namespace LiltDesktop
                 OpenInBrowser();
                 return;
             }
+            try { disposeWindowTimer.Stop(); } catch { }
             string runtimeError;
             if (!WebView2Bootstrap.RuntimeAvailable(out runtimeError))
             {
                 EnableBrowserFallback("The Microsoft Edge WebView2 Runtime is not installed. " + runtimeError);
                 return;
             }
+            string target = dashboardUrl + (fragment ?? "");
             if (window == null || window.IsDisposed)
             {
                 try
                 {
                     window = new BrowserWindow(
-                        dashboardUrl,
+                        target,
                         webViewDataDir,
                         appIcon,
                         delegate(string message) { OnBrowserInitFailed(message); },
@@ -282,10 +341,15 @@ namespace LiltDesktop
                 }
                 catch (Exception ex)
                 {
+                    window = null;
                     HostLog.Write("Could not create window: " + ex.Message);
                     EnableBrowserFallback("Lilt could not create its window: " + ex.Message);
                     return;
                 }
+            }
+            else if (!string.IsNullOrEmpty(fragment))
+            {
+                window.NavigateTo(target);
             }
             window.Present();
         }
@@ -340,11 +404,29 @@ namespace LiltDesktop
         private void OnWindowHidden()
         {
             if (exiting) return;
+            // The window hides first, then its WebView2 control is disposed so
+            // Edge's browser/renderer processes exit while Lilt sits in the tray.
+            try { disposeWindowTimer.Stop(); disposeWindowTimer.Start(); } catch { }
             if (!closeHintShown)
             {
                 closeHintShown = true;
                 ShowBalloon("Lilt is still running", "Lilt keeps your lyric on Discord in the background. Use the tray icon to reopen it or quit.", ToolTipIcon.Info);
             }
+        }
+
+        private void DisposeHiddenWindow()
+        {
+            BrowserWindow hidden = window;
+            window = null;
+            if (hidden == null) return;
+            try
+            {
+                hidden.AllowClose = true;
+                hidden.Close();
+            }
+            catch { }
+            try { hidden.Dispose(); } catch { }
+            HostLog.Write("Dashboard hidden to the tray; WebView2 released.");
         }
 
         private void OnWindowsShutdown()
@@ -377,19 +459,229 @@ namespace LiltDesktop
                 ExitApplication();
                 return;
             }
-            if (backend != null && backend.ExitedUnexpectedly)
+            if (!updating && backend != null && backend.ExitedUnexpectedly)
             {
+                int code = backend.LastExitCode;
                 backend.ConsumeUnexpectedExit();
                 backendRunning = false;
                 isPaused = false;
                 UpdatePauseText();
-                HostLog.Write("Background service exited unexpectedly (code " + backend.LastExitCode.ToString(CultureInfo.InvariantCulture) + ").");
-                ShowBalloon("Lilt stopped", "The background service stopped unexpectedly. Open Lilt to restart it.", ToolTipIcon.Warning);
+                HostLog.Write("Background service exited unexpectedly (code " + code.ToString(CultureInfo.InvariantCulture) + ").");
+                if (backendRestartAttempts < 5)
+                {
+                    backendRestartAttempts++;
+                    nextBackendRestartAt = unchecked(Environment.TickCount + (backendRestartAttempts == 1 ? 1200 : 2500));
+                    if (!backendRestartBalloonShown)
+                    {
+                        backendRestartBalloonShown = true;
+                        ShowBalloon("Lilt is restarting", "The background service stopped unexpectedly. Restarting it now...", ToolTipIcon.Warning);
+                    }
+                }
+                else
+                {
+                    ShowBalloon("Lilt stopped", "The background service stopped unexpectedly. Open Lilt to restart it.", ToolTipIcon.Warning);
+                }
+            }
+            if (!updating && !backendRunning && backendRestartAttempts > 0 && backendRestartAttempts <= 5 && unchecked(Environment.TickCount - nextBackendRestartAt) >= 0)
+            {
+                TryRestartBackend();
             }
             if (show)
             {
-                ShowMainWindow();
+                ShowMainWindow(null);
             }
+            if (!updating && backendRunning && backend != null)
+            {
+                PollHost();
+            }
+        }
+
+        private void TryRestartBackend()
+        {
+            HostLog.Write("Restarting background service (attempt " + backendRestartAttempts.ToString(CultureInfo.InvariantCulture) + " of 5).");
+            if (StartBackend())
+            {
+                backendRestartAttempts = 0;
+                backendRestartBalloonShown = false;
+                HostLog.Write("Background service restarted; settings and statistics were kept.");
+                if (window != null && !window.IsDisposed) window.LoadDashboard();
+                ShowBalloon("Lilt is back", "The background service restarted. Your settings and statistics are intact.", ToolTipIcon.Info);
+                PollHost();
+                return;
+            }
+            if (backendRestartAttempts < 5)
+            {
+                backendRestartAttempts++;
+                nextBackendRestartAt = unchecked(Environment.TickCount + 2500);
+            }
+            else
+            {
+                backendRestartBalloonShown = false;
+                HostLog.Write("Background service could not restart after 5 attempts.");
+                ShowBalloon("Lilt stopped", "The background service could not restart. Open Lilt to try again.", ToolTipIcon.Warning);
+            }
+        }
+
+        /// <summary>
+        /// Reads the small host snapshot from the service: what is playing for
+        /// the tray tooltip and playback menu, "open on play", a dashboard quit
+        /// request, update notifications, and whether an update is ready to swap.
+        /// </summary>
+        private void PollHost()
+        {
+            if (exiting || updating) return;
+            HttpResult result = Http.Get(dashboardUrl + "/api/host", 800);
+            if (!result.Ok || string.IsNullOrEmpty(result.Body)) return;
+            string body = result.Body;
+
+            if (MiniJson.GetBool(body, "quitRequested", false))
+            {
+                HostLog.Write("Quit requested from the dashboard.");
+                ExitApplication();
+                return;
+            }
+
+            bool playing = MiniJson.GetBool(body, "playing", false);
+            bool isPlaying = MiniJson.GetBool(body, "isPlaying", false);
+            string title = MiniJson.GetString(body, "title") ?? "";
+            string artist = MiniJson.GetString(body, "artist") ?? "";
+            bool openOnPlay = MiniJson.GetBool(body, "openOnPlay", false);
+            bool presencePaused = MiniJson.GetBool(body, "presencePaused", false);
+            if (presencePaused != isPaused)
+            {
+                isPaused = presencePaused;
+                UpdatePauseText();
+            }
+
+            string trackKey = title + "\u0001" + artist;
+            if (!hostPollInitialized)
+            {
+                hostPollInitialized = true;
+                hostWasPlaying = playing;
+                hostLastTrack = trackKey;
+            }
+            else
+            {
+                bool trackChanged = playing && (!hostWasPlaying || trackKey != hostLastTrack);
+                hostWasPlaying = playing;
+                hostLastTrack = trackKey;
+                if (openOnPlay && trackChanged && window == null && !browserFallback)
+                {
+                    ShowMainWindow(null);
+                }
+            }
+
+            try
+            {
+                this.tray.Text = playing
+                    ? Truncate("Lilt - " + title + " - " + artist, 63)
+                    : "Lilt - lyrics on your Discord status";
+            }
+            catch { }
+            try
+            {
+                this.playbackMenu.Enabled = playing;
+                this.playPauseItem.Enabled = playing;
+                this.nextTrackItem.Enabled = playing;
+                this.previousTrackItem.Enabled = playing;
+                this.playPauseItem.Text = isPlaying ? "Pause" : "Play";
+            }
+            catch { }
+
+            string updateJson = MiniJson.GetObject(body, "update") ?? "";
+            bool updateAvailable = MiniJson.GetBool(updateJson, "available", false);
+            bool updateReady = MiniJson.GetBool(updateJson, "ready", false);
+            bool installRequested = MiniJson.GetBool(updateJson, "installRequested", false);
+            string updateVersion = MiniJson.GetString(updateJson, "version") ?? "";
+            if (updateAvailable && updateVersion.Length > 0)
+            {
+                try { this.updateItem.Text = "Update available: Lilt " + updateVersion; } catch { }
+                if (updateVersion != lastUpdateVersion)
+                {
+                    lastUpdateVersion = updateVersion;
+                    ShowBalloon("Update available", "Lilt " + updateVersion + " is ready to download. Open Lilt to install it.", ToolTipIcon.Info);
+                }
+            }
+            else
+            {
+                try { this.updateItem.Text = "Check for updates..."; } catch { }
+            }
+            if (installRequested && updateReady)
+            {
+                StartUpdate();
+            }
+        }
+
+        private static string Truncate(string value, int maxLength)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length <= maxLength) return value ?? "";
+            return value.Substring(0, maxLength - 1) + "\u2026";
+        }
+
+        private void StartUpdate()
+        {
+            if (updating || exiting) return;
+            HttpResult planResult = Http.Get(dashboardUrl + "/api/update/plan", 2000);
+            string file = planResult.Ok ? MiniJson.GetString(planResult.Body, "file") : null;
+            string version = planResult.Ok ? MiniJson.GetString(planResult.Body, "version") : null;
+            if (string.IsNullOrEmpty(file) || !File.Exists(file))
+            {
+                CancelUpdate("The downloaded update could not be found. Please download it again.");
+                return;
+            }
+            string target = Application.ExecutablePath;
+            string arguments = "--apply-update " + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture)
+                + " --update-target \"" + target + "\"";
+            try
+            {
+                ProcessStartInfo info = new ProcessStartInfo(file);
+                info.Arguments = arguments;
+                info.UseShellExecute = false;
+                info.CreateNoWindow = true;
+                info.WorkingDirectory = this.updateDir;
+                Process updater = Process.Start(info);
+                if (updater == null) throw new InvalidOperationException("The update process did not start.");
+            }
+            catch (Exception ex)
+            {
+                CancelUpdate("Lilt could not start the update: " + ex.Message);
+                return;
+            }
+            updating = true;
+            HostLog.Write("Starting update to " + (version ?? "the new version") + " and restarting.");
+            ExitApplication();
+        }
+
+        private void CancelUpdate(string message)
+        {
+            updating = false;
+            string escaped = message.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
+            Http.PostJson(dashboardUrl + "/api/update/cancel-install", "{\"error\":\"" + escaped + "\"}", 2000);
+            HostLog.Write("Update could not start: " + message);
+            ShowBalloon("Update failed", message, ToolTipIcon.Warning);
+        }
+
+        private void ShowSettingsWindow()
+        {
+            ShowMainWindow("#settings");
+        }
+
+        private void SendPlayback(string action)
+        {
+            if (exiting) return;
+            if (!EnsureBackendRunning())
+            {
+                ShowBalloon("Lilt isn't running", "Open Lilt to restart it.", ToolTipIcon.Warning);
+                return;
+            }
+            HttpResult result = Http.PostJson(dashboardUrl + "/api/playback/control", "{\"action\":\"" + action + "\"}", 3500);
+            if (!result.Ok)
+            {
+                ShowBalloon("Lilt", result.Error ?? "Couldn't control Spotify.", ToolTipIcon.Warning);
+                return;
+            }
+            HostLog.Write("Playback command sent: " + action + ".");
+            PollHost();
         }
 
         private void TogglePresence()
@@ -447,9 +739,7 @@ namespace LiltDesktop
         {
             try
             {
-                ProcessStartInfo info = new ProcessStartInfo(dashboardUrl + "/");
-                info.UseShellExecute = true;
-                Process.Start(info);
+                ShellOpen.Url(dashboardUrl + "/");
             }
             catch (Exception ex)
             {
@@ -487,6 +777,7 @@ namespace LiltDesktop
             try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
             try { if (timer != null) { timer.Stop(); timer.Dispose(); } } catch { }
             try { if (startupTimer != null) { startupTimer.Stop(); startupTimer.Dispose(); } } catch { }
+            try { if (disposeWindowTimer != null) { disposeWindowTimer.Stop(); disposeWindowTimer.Dispose(); } } catch { }
             if (window != null)
             {
                 try

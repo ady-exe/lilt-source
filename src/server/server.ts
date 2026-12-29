@@ -53,9 +53,19 @@ export interface DashboardBackend {
   reconnectDiscord(): void;
   testPresence(): void;
   seekPlayback(input: unknown): void | Promise<void>;
+  controlPlayback(input: unknown): void | Promise<void>;
+  reconnectSpotify(): void;
   resetLocalData(input: unknown): void;
   setPresencePaused(input: unknown): void;
+  setStartup(input: unknown): unknown;
+  checkForUpdates(): void | Promise<void>;
+  downloadUpdate(): void | Promise<void>;
+  installUpdate(): void;
+  cancelUpdateInstall(input: unknown): void;
+  getUpdatePlan(): unknown | null;
+  getHostState(): unknown;
   requestQuit(): void;
+  requestStop(): void;
 }
 
 export interface DashboardServerOptions {
@@ -75,9 +85,17 @@ const POST_ENDPOINTS = new Set([
   '/api/discord/reconnect',
   '/api/presence/test',
   '/api/playback/seek',
+  '/api/playback/control',
+  '/api/spotify/reconnect',
+  '/api/startup',
+  '/api/update/check',
+  '/api/update/download',
+  '/api/update/install',
+  '/api/update/cancel-install',
   '/api/data/reset',
   '/api/presence/pause',
   '/api/app/quit',
+  '/api/app/stop',
 ]);
 
 const DASHBOARD_HEADERS = {
@@ -189,6 +207,15 @@ export class DashboardServer {
         case '/api/state':
           this.sendJson(response, 200, this.backend.getState());
           return;
+        case '/api/host':
+          this.sendJson(response, 200, this.backend.getHostState());
+          return;
+        case '/api/update/plan': {
+          const plan = this.backend.getUpdatePlan();
+          if (plan) this.sendJson(response, 200, plan);
+          else this.sendJson(response, 404, { error: 'No update is waiting to be installed.' });
+          return;
+        }
       }
     }
 
@@ -230,6 +257,40 @@ export class DashboardServer {
           this.sendJson(response, 200, this.backend.getState());
           return;
         }
+        case '/api/playback/control': {
+          const body = await this.readJsonRequest(request, 'Send the playback action as JSON.');
+          await this.backend.controlPlayback(body);
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        }
+        case '/api/spotify/reconnect':
+          this.backend.reconnectSpotify();
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        case '/api/startup': {
+          const body = await this.readJsonRequest(request, 'Send the Start with Windows choice as JSON.');
+          this.backend.setStartup(body);
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        }
+        case '/api/update/check':
+          await this.backend.checkForUpdates();
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        case '/api/update/download':
+          await this.backend.downloadUpdate();
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        case '/api/update/install':
+          this.backend.installUpdate();
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        case '/api/update/cancel-install': {
+          const body = await this.readJsonBody(request);
+          this.backend.cancelUpdateInstall(body);
+          this.sendJson(response, 200, this.backend.getState());
+          return;
+        }
         case '/api/discord/reconnect':
           this.backend.reconnectDiscord();
           this.sendJson(response, 200, this.backend.getState());
@@ -252,6 +313,10 @@ export class DashboardServer {
         }
         case '/api/app/quit':
           this.backend.requestQuit();
+          this.sendJson(response, 200, { ok: true });
+          return;
+        case '/api/app/stop':
+          this.backend.requestStop();
           this.sendJson(response, 200, { ok: true });
           return;
         default:

@@ -328,6 +328,8 @@ namespace LiltDesktop
     internal sealed class BackendService : IDisposable
     {
         private readonly string exePath;
+        private readonly string helperPath;
+        private readonly string updateDir;
         private readonly int port;
         private readonly object outputLock = new object();
         private readonly StringBuilder output = new StringBuilder();
@@ -336,10 +338,12 @@ namespace LiltDesktop
         private volatile bool exitedUnexpectedly;
         private int lastExitCode;
 
-        public BackendService(string exePath, int port)
+        public BackendService(string exePath, int port, string helperPath, string updateDir)
         {
             this.exePath = exePath;
             this.port = port;
+            this.helperPath = helperPath;
+            this.updateDir = updateDir;
         }
 
         public bool IsRunning
@@ -389,6 +393,18 @@ namespace LiltDesktop
             info.EnvironmentVariables["LILT_PORT"] = port.ToString(CultureInfo.InvariantCulture);
             info.EnvironmentVariables["LILT_NO_OPEN"] = "1";
             info.EnvironmentVariables["LILT_PARENT_PID"] = Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
+            info.EnvironmentVariables["LILT_HOSTED"] = "1";
+            info.EnvironmentVariables["LILT_DESKTOP_HOST"] = "1";
+            info.EnvironmentVariables["LILT_UPDATE_CHECK"] = "1";
+            info.EnvironmentVariables["LILT_EXE_PATH"] = Application.ExecutablePath;
+            info.EnvironmentVariables["LILT_UPDATE_DIR"] = updateDir;
+            if (!string.IsNullOrEmpty(helperPath)) info.EnvironmentVariables["LILT_MEDIA_HELPER"] = helperPath;
+            // Isolated test/development instances keep their safety copies beside their test data.
+            string dataDir = Environment.GetEnvironmentVariable("LILT_DATA_DIR");
+            if (!string.IsNullOrEmpty(dataDir) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LILT_BACKUP_DIR")))
+            {
+                info.EnvironmentVariables["LILT_BACKUP_DIR"] = Path.Combine(dataDir, "backups");
+            }
 
             Process child = new Process();
             child.StartInfo = info;
@@ -463,7 +479,7 @@ namespace LiltDesktop
             if (current == null) return;
             try
             {
-                string quitUrl = "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/api/app/quit";
+                string quitUrl = "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/api/app/stop";
                 Http.PostJson(quitUrl, "{}", 1500);
                 bool exited = false;
                 try { exited = current.WaitForExit(6000); } catch { exited = true; }
@@ -482,6 +498,232 @@ namespace LiltDesktop
         public void Dispose()
         {
             Stop();
+        }
+    }
+
+    /// <summary>
+    /// Opens a URL in the user's default browser through a clean environment.
+    /// Removing LILT_*/WEBVIEW2_* variables matters for test/isolated instances:
+    /// anything launched from that browser (including a downloaded Lilt.exe)
+    /// must never inherit a temporary data folder, port or test profile.
+    /// </summary>
+    internal static class ShellOpen
+    {
+        public static void Url(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            ProcessStartInfo info = new ProcessStartInfo();
+            info.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            info.Arguments = "/c start \"\" \"" + url.Replace("\"", "") + "\"";
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.WindowStyle = ProcessWindowStyle.Hidden;
+            string[] keys = new string[info.EnvironmentVariables.Keys.Count];
+            info.EnvironmentVariables.Keys.CopyTo(keys, 0);
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = keys[i];
+                if (key.StartsWith("LILT_", StringComparison.OrdinalIgnoreCase)
+                    || key.StartsWith("WEBVIEW2_", StringComparison.OrdinalIgnoreCase))
+                {
+                    info.EnvironmentVariables.Remove(key);
+                }
+            }
+            Process.Start(info);
+        }
+    }
+
+    /// <summary>Small helpers for the flat JSON replies the local service sends.</summary>
+    internal static class MiniJson
+    {
+        public static string GetString(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            Match match = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(?:\"((?:\\\\.|[^\"\\\\])*)\"|null)");
+            if (!match.Success) return null;
+            if (match.Groups[1].Length == 0) return "";
+            return Unescape(match.Groups[1].Value);
+        }
+
+        public static bool GetBool(string json, string key, bool fallback)
+        {
+            if (string.IsNullOrEmpty(json)) return fallback;
+            Match match = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(true|false)");
+            if (!match.Success) return fallback;
+            return match.Groups[1].Value == "true";
+        }
+
+        public static string GetObject(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            Match match = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\\{");
+            if (!match.Success) return null;
+            int start = match.Index + match.Length - 1;
+            int depth = 0;
+            bool inString = false;
+            bool escaped = false;
+            for (int i = start; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (inString)
+                {
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') inString = false;
+                    continue;
+                }
+                if (c == '"') { inString = true; continue; }
+                if (c == '{') depth++;
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0) return json.Substring(start, i - start + 1);
+                }
+            }
+            return null;
+        }
+
+        private static string Unescape(string text)
+        {
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c != '\\' || i + 1 >= text.Length)
+                {
+                    builder.Append(c);
+                    continue;
+                }
+                char next = text[++i];
+                switch (next)
+                {
+                    case 'n': builder.Append('\n'); break;
+                    case 'r': builder.Append('\r'); break;
+                    case 't': builder.Append('\t'); break;
+                    case '"': builder.Append('"'); break;
+                    case '\\': builder.Append('\\'); break;
+                    case '/': builder.Append('/'); break;
+                    case 'u':
+                        if (i + 4 < text.Length)
+                        {
+                            ushort code;
+                            if (ushort.TryParse(text.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                            {
+                                builder.Append((char)code);
+                                i += 4;
+                            }
+                        }
+                        break;
+                    default: builder.Append(next); break;
+                }
+            }
+            return builder.ToString();
+        }
+    }
+
+    /// <summary>
+    /// Runs from the freshly downloaded Lilt.exe as
+    /// <c>Lilt.exe --apply-update &lt;oldPid&gt; &lt;targetPath&gt;</c>. It waits for the old
+    /// app to exit, swaps itself into the old location and starts it again.
+    /// The user's data folder is never touched.
+    /// </summary>
+    internal static class SelfUpdater
+    {
+        public static int ApplyUpdate(string oldPidText, string targetPath)
+        {
+            HostLog.Init(HostPaths.DataDir());
+            string target = targetPath;
+            try
+            {
+                target = Path.GetFullPath(targetPath);
+                if (!string.Equals(Path.GetFileName(target), "Lilt.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("The update target is not Lilt.exe.");
+                }
+                string source = Path.GetFullPath(Application.ExecutablePath);
+                int oldPid;
+                if (!int.TryParse(oldPidText, NumberStyles.Integer, CultureInfo.InvariantCulture, out oldPid) || oldPid <= 0)
+                {
+                    throw new InvalidOperationException("The updater did not receive a valid Lilt process id.");
+                }
+                HostLog.Write("Updater started for " + target + " (waiting for PID " + oldPid.ToString(CultureInfo.InvariantCulture) + ").");
+
+                Stopwatch wait = Stopwatch.StartNew();
+                while (wait.ElapsedMilliseconds < 25000)
+                {
+                    try
+                    {
+                        Process old = Process.GetProcessById(oldPid);
+                        if (old.HasExited) break;
+                    }
+                    catch (ArgumentException)
+                    {
+                        break;
+                    }
+                    Thread.Sleep(120);
+                }
+
+                if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    Launch(target);
+                    return 0;
+                }
+
+                string temp = target + ".update.tmp";
+                string backup = target + ".old";
+                bool replaced = false;
+                Exception lastError = null;
+                Stopwatch retry = Stopwatch.StartNew();
+                while (retry.ElapsedMilliseconds < 30000 && !replaced)
+                {
+                    try
+                    {
+                        File.Copy(source, temp, true);
+                        try { if (File.Exists(backup)) File.Delete(backup); } catch { }
+                        try
+                        {
+                            File.Replace(temp, target, backup, true);
+                        }
+                        catch
+                        {
+                            if (File.Exists(target)) File.Delete(target);
+                            File.Move(temp, target);
+                        }
+                        replaced = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        lastError = ex;
+                        Thread.Sleep(350);
+                    }
+                }
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                try { if (File.Exists(backup)) File.Delete(backup); } catch { }
+
+                if (!replaced)
+                {
+                    HostLog.Write("Updater could not replace Lilt.exe: " + (lastError != null ? lastError.Message : "unknown error"));
+                    Launch(target);
+                    return 1;
+                }
+                HostLog.Write("Update installed; starting Lilt " + HostInfo.Version + ".");
+                Launch(target);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                HostLog.Write("Updater failed: " + ex.Message);
+                try { if (!string.IsNullOrEmpty(target) && File.Exists(target)) Launch(target); } catch { }
+                return 1;
+            }
+        }
+
+        private static void Launch(string path)
+        {
+            ProcessStartInfo info = new ProcessStartInfo(path);
+            info.UseShellExecute = true;
+            info.WorkingDirectory = Path.GetDirectoryName(path);
+            Process.Start(info);
         }
     }
 }

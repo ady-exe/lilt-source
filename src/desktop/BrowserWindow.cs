@@ -144,8 +144,15 @@ namespace LiltDesktop
             try
             {
                 Directory.CreateDirectory(webViewDataDir);
-                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, webViewDataDir, null);
+                // Trim background work the local dashboard never needs. Extra
+                // arguments from the environment are kept for diagnostics/CDP.
+                string browserArgs = "--disable-background-networking --disable-component-update --disable-sync --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+                string extraArgs = Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+                if (!string.IsNullOrEmpty(extraArgs)) browserArgs = browserArgs + " " + extraArgs;
+                CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(browserArgs);
+                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, webViewDataDir, options);
                 await webView.EnsureCoreWebView2Async(environment);
+                if (IsDisposed) return;
                 CoreWebView2 core = webView.CoreWebView2;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.IsStatusBarEnabled = false;
@@ -158,7 +165,7 @@ namespace LiltDesktop
             }
             catch (Exception ex)
             {
-                if (initFailed != null) initFailed(ex.Message);
+                if (!IsDisposed && initFailed != null) initFailed(ex.Message);
             }
         }
 
@@ -190,9 +197,7 @@ namespace LiltDesktop
                 Uri uri;
                 if (!Uri.TryCreate(target, UriKind.Absolute, out uri)) return;
                 if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
-                ProcessStartInfo info = new ProcessStartInfo(uri.AbsoluteUri);
-                info.UseShellExecute = true;
-                Process.Start(info);
+                ShellOpen.Url(uri.AbsoluteUri);
             }
             catch (Exception ex)
             {
@@ -213,6 +218,16 @@ namespace LiltDesktop
             catch { }
         }
 
+        /// <summary>Load a dashboard URL (for example a deep link to Settings).</summary>
+        public void NavigateTo(string target)
+        {
+            try
+            {
+                if (webView != null && webView.CoreWebView2 != null) webView.CoreWebView2.Navigate(target);
+            }
+            catch { }
+        }
+
         public void Present()
         {
             if (!Visible) Show();
@@ -221,10 +236,25 @@ namespace LiltDesktop
             BringToFront();
         }
 
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (!allowClose && WindowState == FormWindowState.Minimized)
+            {
+                // Minimizing sends Lilt to the tray like closing does; the host
+                // then tears WebView2 down so it stops using memory while hidden.
+                Hide();
+                if (hiddenToTray != null) hiddenToTray();
+            }
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!allowClose && e.CloseReason == CloseReason.UserClosing)
+            if (!allowClose && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.ApplicationExitCall)
             {
+                // X, Alt+F4 and even a programmatic close all hide to the tray
+                // instead of leaving Lilt without a window. Only an explicit
+                // quit or Windows shutdown lets the form actually close.
                 e.Cancel = true;
                 Hide();
                 if (hiddenToTray != null) hiddenToTray();

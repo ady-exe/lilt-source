@@ -19,8 +19,8 @@ test('dashboard tabs wire every tab button to one panel and open on Now playing'
     const label = inner.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
     tabs.push({ name, label, tag, inner });
   }
-  assert.deepEqual(tabs.map((tab) => tab.name), ['now', 'customize', 'statistics', 'logs']);
-  assert.deepEqual(tabs.map((tab) => tab.label), ['Now playing', 'Customize', 'Statistics', 'Logs']);
+  assert.deepEqual(tabs.map((tab) => tab.name), ['now', 'customize', 'statistics', 'logs', 'settings']);
+  assert.deepEqual(tabs.map((tab) => tab.label), ['Now playing', 'Customize', 'Statistics', 'Logs', 'Settings']);
   for (const tab of tabs) {
     assert.match(tab.inner, /^<svg\b[^>]*aria-hidden="true"[\s\S]*<\/svg><span>/, `${tab.name} has a decorative icon before its label`);
   }
@@ -35,7 +35,7 @@ test('dashboard tabs wire every tab button to one panel and open on Now playing'
     assert.ok(id, 'every panel has a panel-* id');
     panels.set(id, tag);
   }
-  assert.deepEqual([...panels.keys()], ['now', 'customize', 'statistics', 'logs']);
+  assert.deepEqual([...panels.keys()], ['now', 'customize', 'statistics', 'logs', 'settings']);
 
   let selectedCount = 0;
   for (const tab of tabs) {
@@ -71,8 +71,12 @@ test('dashboard tabs wire every tab button to one panel and open on Now playing'
     return html.slice(start, next === -1 ? undefined : next);
   };
   assert.match(panel('now'), /<section class="now" id="now"/);
-  assert.match(panel('customize'), /id="connections-form"/);
+  assert.match(panel('now'), /id="control-previous"/);
+  assert.match(panel('now'), /id="control-playpause"/);
+  assert.match(panel('now'), /id="control-next"/);
+  assert.match(panel('now'), /id="seek-slider"/);
   assert.match(panel('customize'), /id="preferences-form"/);
+  assert.equal(panel('customize').includes('connections-form'), false, 'Connections moved to Settings');
   assert.match(panel('statistics'), /id="pref-statistics"/);
   assert.match(panel('statistics'), /id="stats-week"/);
   assert.match(panel('logs'), /id="diag-checks"/);
@@ -80,6 +84,23 @@ test('dashboard tabs wire every tab button to one panel and open on Now playing'
   assert.match(panel('logs'), /class="panel data-panel"/);
   assert.match(panel('logs'), /id="reset-everything"/);
   assert.match(panel('logs'), /id="reset-hint"/);
+  assert.match(panel('logs'), /id="backup-dir"/);
+  assert.match(panel('settings'), /id="connections-form"/);
+  assert.match(panel('settings'), /id="discord-id"/);
+  assert.match(panel('settings'), /id="setup-card"/);
+  assert.match(panel('settings'), /id="startup-toggle"/);
+  assert.match(panel('settings'), /id="pref-auto-update"/);
+  assert.match(panel('settings'), /id="pref-open-on-play"/);
+  assert.match(panel('settings'), /id="reconnect-discord"/);
+  assert.match(panel('settings'), /id="reconnect-spotify"/);
+  assert.match(panel('settings'), /id="open-browser-link"/);
+  assert.match(panel('settings'), /id="quit-lilt"/);
+  assert.match(panel('settings'), /id="update-check"/);
+  assert.match(panel('settings'), /id="update-download"/);
+  assert.match(panel('settings'), /id="update-install"/);
+  assert.match(panel('settings'), /id="help-note"/);
+  assert.equal(html.includes('Good to know'), false, 'the Good to know box was removed');
+  assert.equal(html.includes('tips-panel'), false, 'the tips panel is gone');
   assert.equal(html.includes('class="layout"'), false, 'the old single-page layout wrapper is gone');
   assert.equal(html.includes('data-box'), false, 'Local data is its own panel in Logs');
 });
@@ -133,7 +154,7 @@ test('dashboard script supports click, arrow-key, Home/End, hash and hashchange 
 });
 
 test('dashboard styles define the tab bar, panel animation and responsive grids', () => {
-  for (const selector of ['.tabs-bar', '.tabs', '.tab-glider', '.tab', '.tab[aria-selected="true"]', '.tab-panel:not([hidden])', '.customize-grid', '.logs-grid', '.panels']) {
+  for (const selector of ['.tabs-bar', '.tabs', '.tab-glider', '.tab', '.tab[aria-selected="true"]', '.tab-panel:not([hidden])', '.settings-grid', '.logs-grid', '.panels', '.transport', '.transport-main', '.update-card', '.setup-card']) {
     assert.ok(css.includes(selector), `dashboard.css styles ${selector}`);
   }
   assert.match(css, /@keyframes tab-in/);
@@ -142,9 +163,41 @@ test('dashboard styles define the tab bar, panel animation and responsive grids'
   assert.match(css, /::-webkit-scrollbar-thumb/);
   assert.match(css, /\.tabs-bar\s*\{[^}]*position:\s*sticky/);
   assert.match(css, /\.tabs-bar\.is-stuck\s*\{/);
-  assert.match(css, /\.tips-panel/);
-  // The "Good to know" card sits in the Customize tab's left column.
-  assert.match(html, /<div class="customize-side">[\s\S]*id="connections-form"[\s\S]*<aside class="panel tips-panel"/);
-  assert.match(css, /@media \(max-width: 900px\)\s*\{[^}]*\.customize-grid[\s\S]*?\.logs-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
-  assert.match(css, /@media \(max-width: 620px\)\s*\{[\s\S]*?\.tabs\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.equal(css.includes('.tips-panel'), false, 'the tips panel styles are gone');
+  assert.equal(css.includes('.customize-grid'), false, 'the old Customize split layout is gone');
+  assert.match(css, /\.preferences-panel\s*\{[^}]*width:\s*min\(100%,\s*880px\)/);
+  assert.match(css, /@media \(max-width: 900px\)\s*\{[^}]*\.settings-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+  assert.match(css, /@media \(max-width: 620px\)\s*\{[\s\S]*?\.tabs\s*\{[^}]*display:\s*flex[^}]*overflow-x:\s*auto/);
+});
+
+test('dashboard script wires playback controls, Settings, updates and diagnostics copy', () => {
+  for (const handler of [
+    'function sendPlaybackControl(action)',
+    'function handleStartupToggle()',
+    'function handlePresenceToggle()',
+    'function handleAutoUpdateChange()',
+    'function handleOpenOnPlayChange()',
+    'function handleUpdateCheck()',
+    'function handleUpdateDownload()',
+    'function handleUpdateInstall()',
+    'function handleQuitClick()',
+    'function handleCopyDiagnostics(event)',
+    'function renderUpdate()',
+    'function renderSettings()',
+    'function renderTransport(nowPlaying)',
+  ]) {
+    assert.ok(js.includes(handler), `dashboard.js defines ${handler}`);
+  }
+  assert.match(js, /\/api\/playback\/control/);
+  assert.match(js, /\/api\/spotify\/reconnect/);
+  assert.match(js, /\/api\/startup/);
+  assert.match(js, /\/api\/update\/check/);
+  assert.match(js, /\/api\/update\/download/);
+  assert.match(js, /\/api\/update\/install/);
+  assert.match(js, /\/api\/app\/quit/);
+  assert.match(js, /\/api\/presence\/pause/);
+  // First launch with no Application ID opens Settings so setup is front and centre.
+  assert.match(js, /if \(!hasHash && !state\.config\.discordClientId\) \{\s*selectTab\('settings'/);
+  // The glider follows the active tab even when the mobile tab strip is scrolled.
+  assert.match(js, /\(tabsContainer\.scrollLeft \|\| 0\)/);
 });

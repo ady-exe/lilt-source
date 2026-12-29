@@ -18,6 +18,10 @@
     title: byId('now-title'),
     artist: byId('now-artist'),
     lyric: byId('now-lyric'),
+    transport: byId('transport'),
+    controlPrevious: byId('control-previous'),
+    controlPlayPause: byId('control-playpause'),
+    controlNext: byId('control-next'),
     progress: byId('now-progress'),
     seek: byId('seek'),
     seekSlider: byId('seek-slider'),
@@ -27,19 +31,50 @@
     timeDur: byId('time-dur'),
     lyricsDetail: byId('lyrics-detail'),
     presenceNote: byId('presence-note'),
+    updatePill: byId('update-pill'),
+    updatePillLabel: byId('update-pill-label'),
+    updatePillState: byId('update-pill-state'),
     pillSpotify: byId('pill-spotify'),
     pillSpotifyState: byId('pill-spotify-state'),
     pillDiscord: byId('pill-discord'),
     pillDiscordState: byId('pill-discord-state'),
     toast: byId('toast'),
     version: byId('version'),
-    // Connections
+    // Connections (Settings)
     connectionsForm: byId('connections-form'),
     connectionsSaved: byId('connections-saved'),
+    setupCard: byId('setup-card'),
     discordId: byId('discord-id'),
     testPresence: byId('test-presence'),
     reconnectDiscord: byId('reconnect-discord'),
+    reconnectSpotify: byId('reconnect-spotify'),
     spotifyNote: byId('spotify-note'),
+    // Settings: desktop, updates, help
+    prefAutoUpdate: byId('pref-auto-update'),
+    prefOpenOnPlay: byId('pref-open-on-play'),
+    startupToggle: byId('startup-toggle'),
+    startupNote: byId('startup-note'),
+    presenceToggle: byId('presence-toggle'),
+    presenceSettingNote: byId('presence-setting-note'),
+    quitLilt: byId('quit-lilt'),
+    openBrowserLink: byId('open-browser-link'),
+    updateSummary: byId('update-summary'),
+    updateCard: byId('update-card'),
+    updateTitle: byId('update-title'),
+    updateDetail: byId('update-detail'),
+    updateProgress: byId('update-progress'),
+    updateProgressFill: byId('update-progress-fill'),
+    updateCheck: byId('update-check'),
+    updateDownload: byId('update-download'),
+    updateInstall: byId('update-install'),
+    updateReleaseLink: byId('update-release-link'),
+    helpNote: byId('help-note'),
+    copyDiagnostics: byId('copy-diagnostics'),
+    copyDiagnosticsSettings: byId('copy-diagnostics-settings'),
+    settingsDataDir: byId('settings-data-dir'),
+    settingsBackupDir: byId('settings-backup-dir'),
+    aboutVersion: byId('about-version'),
+    backupDir: byId('backup-dir'),
     // Preferences
     preferencesForm: byId('preferences-form'),
     preferencesSaved: byId('preferences-saved'),
@@ -111,6 +146,14 @@
 
   var connectionsDirty = false;
   var preferencesDirty = false;
+  var updateBusy = '';
+  var startupBusy = false;
+  var playbackBusy = false;
+  var quitArmed = false;
+  var quitArmTimer = 0;
+  var firstStateHandled = false;
+  var updateToastShown = '';
+  var copiedTimer = 0;
 
   // Keys for the large sections so they are only rebuilt when their content changes.
   var statsKey = '';
@@ -258,7 +301,25 @@
     lastAppliedSequence = result.sequence;
     state = result.data;
     stateReceivedAt = performance.now();
+    handleFirstState();
     render();
+  }
+
+  // On a first launch with no Discord Application ID yet, open Settings so the
+  // three setup steps are the first thing the listener sees. Deep links and
+  // the remembered tab keep working as before.
+  function handleFirstState() {
+    if (firstStateHandled || !state) return;
+    firstStateHandled = true;
+    var hasHash = false;
+    try {
+      hasHash = location.hash.length > 1;
+    } catch (error) {
+      hasHash = false;
+    }
+    if (!hasHash && !state.config.discordClientId) {
+      selectTab('settings', { scroll: false, updateHash: false });
+    }
   }
 
   // A successful seek returns fresh state from the server. Apply it even if a
@@ -392,6 +453,161 @@
     for (var i = 0; i < el.statusDisplayInputs.length; i++) {
       el.statusDisplayInputs[i].checked = el.statusDisplayInputs[i].value === wantedDisplay;
     }
+  }
+
+  function compareVersions(a, b) {
+    var left = String(a || '').replace(/^v/i, '').split('.');
+    var right = String(b || '').replace(/^v/i, '').split('.');
+    for (var i = 0; i < 3; i++) {
+      var x = Number(left[i]) || 0;
+      var y = Number(right[i]) || 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+
+  function renderUpdate() {
+    var update = state.update || {};
+    var status = update.status || 'idle';
+    var current = update.currentVersion || state.version || '';
+    var latest = update.latestVersion || '';
+    var progress = Number(update.progress) || 0;
+    var showPill = status === 'available' || status === 'downloading' || status === 'ready' || status === 'installing';
+    var pillText = '';
+    var pillLabel = 'Update';
+    var pillTone = 'ok';
+    if (status === 'downloading') {
+      pillText = progress + '%';
+      pillTone = 'warn';
+    } else if (status === 'ready' || status === 'installing') {
+      pillText = 'Restart to install';
+      pillLabel = 'Lilt ' + latest;
+    } else if (status === 'available') {
+      pillText = 'v' + latest + ' available';
+    }
+    el.updatePill.hidden = !showPill;
+    el.updatePill.dataset.tone = pillTone;
+    el.updatePillLabel.textContent = pillLabel;
+    el.updatePillState.textContent = pillText;
+    el.updatePill.title = latest ? 'Lilt ' + latest + ' is available. Open Settings to update.' : 'Open Settings to update.';
+
+    el.prefAutoUpdate.checked = Boolean(state.config.autoUpdateCheck);
+
+    var title = 'Lilt ' + current;
+    var detail = 'Ready to check for GitHub releases.';
+    if (status === 'checking') {
+      title = 'Checking for updates…';
+      detail = 'Talking to GitHub.';
+    } else if (status === 'up-to-date') {
+      title = 'Lilt ' + current + ' is up to date';
+      detail = 'You have the newest version.';
+    } else if (status === 'available') {
+      title = 'Lilt ' + latest + ' is available';
+      detail = update.error ? update.error : 'Download and install without losing your settings or statistics.';
+    } else if (status === 'downloading') {
+      title = 'Downloading Lilt ' + latest + '…';
+      detail = progress + '% downloaded. The file is verified before it is installed.';
+    } else if (status === 'ready') {
+      title = 'Lilt ' + latest + ' is ready';
+      detail = update.error ? update.error : 'Downloaded and verified. Lilt will restart on the new version.';
+    } else if (status === 'installing') {
+      title = 'Updating to Lilt ' + latest + '…';
+      detail = 'Lilt is closing, swapping the executable and reopening.';
+    } else if (status === 'error') {
+      title = latest ? 'Update for Lilt ' + latest : 'Update check failed';
+      detail = update.error || 'Could not check for updates.';
+    }
+    if (el.updateTitle.textContent !== title) el.updateTitle.textContent = title;
+    if (el.updateDetail.textContent !== detail) el.updateDetail.textContent = detail;
+    el.updateCard.dataset.status = status;
+    el.updateDetail.dataset.tone = status === 'error' ? 'bad' : status === 'ready' ? 'ok' : '';
+
+    var downloading = status === 'downloading';
+    var working = updateBusy !== '' || downloading || status === 'checking' || status === 'installing';
+    el.updateProgress.hidden = !downloading;
+    el.updateProgressFill.style.width = Math.max(0, Math.min(100, progress)) + '%';
+    el.updateProgress.setAttribute('aria-valuenow', String(Math.round(progress)));
+
+    el.updateCheck.hidden = status === 'available' || status === 'downloading' || status === 'ready' || status === 'installing';
+    el.updateCheck.disabled = working;
+    el.updateCheck.textContent = updateBusy === 'check' || status === 'checking' ? 'Checking…' : status === 'error' ? 'Try again' : 'Check for updates';
+
+    el.updateDownload.hidden = status !== 'available';
+    el.updateDownload.disabled = updateBusy !== '';
+    el.updateDownload.textContent = updateBusy === 'download' ? 'Downloading…' : 'Download update';
+
+    el.updateInstall.hidden = status !== 'ready';
+    el.updateInstall.disabled = updateBusy !== '';
+    el.updateInstall.textContent = updateBusy === 'install' ? 'Starting…' : 'Restart & update';
+
+    var hasRelease = Boolean(update.releaseUrl && latest && compareVersions(latest, current) > 0);
+    el.updateReleaseLink.hidden = !hasRelease;
+    if (hasRelease) el.updateReleaseLink.href = update.releaseUrl;
+
+    if (showPill && latest && updateToastShown !== latest) {
+      updateToastShown = latest;
+      showToast('Lilt ' + latest + ' is available. Open Settings to update.', 'ok');
+    }
+  }
+
+  function renderSettings() {
+    var config = state.config;
+    var startup = state.startup || { available: false, enabled: false };
+    el.setupCard.hidden = Boolean(config.discordClientId);
+
+    el.startupToggle.disabled = !startup.available || startupBusy;
+    el.startupToggle.textContent = !startup.available ? 'Unavailable' : startupBusy ? 'Saving…' : startup.enabled ? 'On' : 'Off';
+    el.startupToggle.setAttribute('aria-checked', startup.enabled ? 'true' : 'false');
+    el.startupToggle.dataset.on = startup.enabled ? 'true' : 'false';
+    el.startupNote.textContent = startup.available
+      ? startup.enabled
+        ? 'Starts hidden in the tray when you sign in.'
+        : 'Open hidden in the tray when you sign in.'
+      : 'Available in the Lilt desktop app.';
+
+    if (document.activeElement !== el.prefOpenOnPlay) el.prefOpenOnPlay.checked = Boolean(config.openOnPlay);
+
+    var paused = Boolean(state.presence && state.presence.paused);
+    el.presenceToggle.textContent = paused ? 'Resume' : 'Pause';
+    el.presenceToggle.dataset.on = paused ? 'false' : 'true';
+    el.presenceSettingNote.textContent = paused ? 'Discord presence is paused.' : 'Pause Discord presence without closing Lilt.';
+
+    el.reconnectDiscord.disabled = !state.discord.configured;
+    el.openBrowserLink.href = (state.dashboardUrl || '') + '/';
+
+    var dir = state.dataDir || '';
+    var backups = state.backupDir || '';
+    if (el.settingsDataDir.textContent !== dir) el.settingsDataDir.textContent = dir;
+    if (el.settingsBackupDir.textContent !== backups) el.settingsBackupDir.textContent = backups;
+    el.settingsDataDir.title = dir;
+    el.settingsBackupDir.title = backups;
+    el.aboutVersion.textContent = state.version || '';
+
+    var help = 'Connections look good.';
+    if (!config.discordClientId) {
+      help = 'Add your Discord Application ID under Connections to go live.';
+    } else if (state.discord.connected) {
+      if (state.spotify.error) {
+        help = state.spotify.error + ' Try Reconnect Spotify.';
+      } else if (!state.spotify.detected) {
+        help = 'Open the Spotify desktop app and play a song.';
+      } else if (state.spotify.detected && !state.statistics.available) {
+        help = 'Statistics are unavailable: ' + (state.statistics.error || 'check the data folder.');
+      } else if (state.presence && state.presence.paused) {
+        help = 'Discord presence is paused. Choose Resume when you want it back.';
+      } else {
+        help = state.nowPlaying ? 'Everything looks good. Your lyric is live on Discord.' : 'Everything looks good. Start a song in Spotify to go live.';
+      }
+    } else if (state.discord.error) {
+      var missing = state.discord.error.toLowerCase().indexOf('not found') !== -1;
+      help = missing
+        ? 'Open the Discord desktop app, then choose Reconnect Discord.'
+        : state.discord.error + ' Check the Application ID, then choose Reconnect Discord.';
+    } else {
+      help = 'Connecting to Discord…';
+    }
+    el.helpNote.textContent = help;
+    el.helpNote.dataset.tone = config.discordClientId && state.discord.connected && !state.spotify.error ? 'ok' : '';
   }
 
   // ---------------------------------------------------------------------------
@@ -618,6 +834,7 @@
     if (!nowPlaying) {
       if (seek.trackId || seek.dragging || seek.pending) resetSeekState();
       renderProgressVisibility(false);
+      renderTransport(null);
       clearArt();
 
       if (state.absence === 'ad') {
@@ -669,6 +886,7 @@
 
     if (lyrics.line !== shown.lyric) swapLyric(lyrics.line);
     renderLyricsDetail(lyrics.status, lyrics.detail);
+    renderTransport(nowPlaying);
 
     renderProgressVisibility(nowPlaying.durationMs > 0);
     if (nowPlaying.durationMs > 0) {
@@ -676,6 +894,31 @@
       var maxSeconds = String(Math.max(1, Math.round(nowPlaying.durationMs / 1000)));
       if (el.seekSlider.max !== maxSeconds) el.seekSlider.max = maxSeconds;
     }
+  }
+
+  function renderTransport(nowPlaying) {
+    if (!el.transport) return;
+    el.transport.hidden = !nowPlaying;
+    if (!nowPlaying) {
+      el.controlPrevious.disabled = true;
+      el.controlPlayPause.disabled = true;
+      el.controlNext.disabled = true;
+      el.controlPlayPause.dataset.state = 'paused';
+      return;
+    }
+    var controls = nowPlaying.controls || {};
+    el.controlPrevious.disabled = playbackBusy || !controls.previous;
+    el.controlNext.disabled = playbackBusy || !controls.next;
+    el.controlPlayPause.disabled = playbackBusy || !controls.playPause;
+    el.controlPrevious.classList.toggle('is-busy', playbackBusy);
+    el.controlNext.classList.toggle('is-busy', playbackBusy);
+    el.controlPlayPause.classList.toggle('is-busy', playbackBusy);
+    el.controlPlayPause.dataset.state = nowPlaying.isPlaying ? 'playing' : 'paused';
+    var label = nowPlaying.isPlaying ? 'Pause' : 'Play';
+    el.controlPlayPause.setAttribute('aria-label', label);
+    el.controlPlayPause.title = label;
+    el.controlPrevious.title = controls.previous ? 'Previous track' : 'Previous track is not available';
+    el.controlNext.title = controls.next ? 'Next track' : 'Next track is not available';
   }
 
   function renderPresenceNote() {
@@ -972,8 +1215,8 @@
       el.statsEmpty.textContent = !statistics.available
         ? statistics.error || 'Statistics are unavailable right now.'
         : statistics.enabled
-          ? 'Nothing recorded yet. Play a song in the Spotify desktop app for at least five seconds and it will show up here.'
-          : 'Recording is off, so nothing new is saved. Saved plays, if any, will appear here when you turn it back on.';
+          ? 'Nothing recorded yet. Play a song in Spotify for five seconds and it will show up here.'
+          : 'Recording is off. Saved plays, if any, will appear here when you turn it back on.';
       return;
     }
 
@@ -1005,6 +1248,7 @@
       dataDir: diagnostics.dataDir,
       logPath: diagnostics.logPath,
       statisticsPath: state.statisticsPath || '',
+      backupDir: state.backupDir || '',
     });
     if (key === diagKey) return;
     diagKey = key;
@@ -1082,6 +1326,7 @@
       [el.dataDir, diagnostics.dataDir || ''],
       [el.logPath, diagnostics.logPath || ''],
       [el.statsPath, state.statisticsPath || ''],
+      [el.backupDir, state.backupDir || ''],
     ];
     for (var p = 0; p < paths.length; p++) {
       var node = paths[p][0];
@@ -1102,6 +1347,8 @@
     renderPresenceNote();
     renderStatistics();
     renderDiagnostics();
+    renderUpdate();
+    renderSettings();
     if (el.version.textContent !== state.version) el.version.textContent = state.version;
   }
 
@@ -1300,6 +1547,265 @@
       });
   }
 
+  function sendPlaybackControl(action) {
+    if (playbackBusy || !state || !state.nowPlaying) return;
+    playbackBusy = true;
+    renderTransport(state.nowPlaying);
+    post('/api/playback/control', { action: action })
+      .then(function (result) {
+        playbackBusy = false;
+        applyServerState(result);
+        window.setTimeout(poll, 260);
+      })
+      .catch(function (error) {
+        playbackBusy = false;
+        showToast(error.message, 'error');
+        poll();
+      });
+  }
+
+  function handleReconnectSpotify() {
+    var button = el.reconnectSpotify;
+    setButtonBusy(button, true, 'Reconnecting…');
+    post('/api/spotify/reconnect')
+      .then(function (result) {
+        receive(result);
+        showToast('Reconnecting to Spotify…', 'ok');
+      })
+      .catch(function (error) {
+        showToast(error.message, 'error');
+      })
+      .then(function () {
+        setButtonBusy(button, false);
+      });
+  }
+
+  function handleStartupToggle() {
+    if (startupBusy || !state || !state.startup || !state.startup.available) return;
+    var wanted = !state.startup.enabled;
+    startupBusy = true;
+    renderSettings();
+    post('/api/startup', { enabled: wanted })
+      .then(function (result) {
+        startupBusy = false;
+        receive(result);
+        showToast(wanted ? 'Lilt will start with Windows, hidden in the tray.' : 'Lilt will not start with Windows any more.', 'ok');
+      })
+      .catch(function (error) {
+        startupBusy = false;
+        renderSettings();
+        showToast(error.message, 'error');
+      });
+  }
+
+  function handlePresenceToggle() {
+    if (!state) return;
+    var wanted = !(state.presence && state.presence.paused);
+    el.presenceToggle.disabled = true;
+    post('/api/presence/pause', { paused: wanted })
+      .then(function (result) {
+        el.presenceToggle.disabled = false;
+        receive(result);
+        showToast(wanted ? 'Discord presence paused.' : 'Discord presence resumed.', 'ok');
+      })
+      .catch(function (error) {
+        el.presenceToggle.disabled = false;
+        showToast(error.message, 'error');
+      });
+  }
+
+  function handleAutoUpdateChange() {
+    var wanted = el.prefAutoUpdate.checked;
+    post('/api/config', { autoUpdateCheck: wanted })
+      .then(function (result) {
+        receive(result);
+        showToast(wanted ? 'Lilt will check for updates automatically.' : 'Automatic update checks are off.', 'ok');
+      })
+      .catch(function (error) {
+        el.prefAutoUpdate.checked = Boolean(state && state.config.autoUpdateCheck);
+        showToast(error.message, 'error');
+      });
+  }
+
+  function handleOpenOnPlayChange() {
+    var wanted = el.prefOpenOnPlay.checked;
+    post('/api/config', { openOnPlay: wanted })
+      .then(function (result) {
+        receive(result);
+        showToast(wanted ? 'Lilt will open the dashboard when a song starts.' : 'Lilt will stay in the tray when songs start.', 'ok');
+      })
+      .catch(function (error) {
+        el.prefOpenOnPlay.checked = Boolean(state && state.config.openOnPlay);
+        showToast(error.message, 'error');
+      });
+  }
+
+  function handleUpdateCheck() {
+    if (updateBusy) return;
+    updateBusy = 'check';
+    renderUpdate();
+    post('/api/update/check')
+      .then(function (result) {
+        updateBusy = '';
+        applyServerState(result);
+        var update = (result.data && result.data.update) || {};
+        if (update.status === 'available') {
+          updateToastShown = update.latestVersion || '';
+          showToast('Lilt ' + update.latestVersion + ' is available.', 'ok');
+        } else if (update.status === 'up-to-date') {
+          showToast('Lilt ' + update.currentVersion + ' is up to date.', 'ok');
+        } else if (update.status === 'error') {
+          showToast(update.error || 'Could not check for updates.', 'error');
+        }
+      })
+      .catch(function (error) {
+        updateBusy = '';
+        renderUpdate();
+        showToast(error.message, 'error');
+      });
+  }
+
+  function handleUpdateDownload() {
+    if (updateBusy) return;
+    updateBusy = 'download';
+    renderUpdate();
+    post('/api/update/download')
+      .then(function (result) {
+        updateBusy = '';
+        applyServerState(result);
+        var update = (result.data && result.data.update) || {};
+        if (update.status === 'ready') {
+          showToast('Update downloaded and verified. Restart Lilt to install it.', 'ok');
+        }
+      })
+      .catch(function (error) {
+        updateBusy = '';
+        showToast(error.message, 'error');
+        poll();
+      });
+  }
+
+  function handleUpdateInstall() {
+    if (updateBusy) return;
+    updateBusy = 'install';
+    renderUpdate();
+    post('/api/update/install')
+      .then(function (result) {
+        updateBusy = '';
+        applyServerState(result);
+        showToast('Restarting Lilt to finish the update…', 'ok');
+      })
+      .catch(function (error) {
+        updateBusy = '';
+        renderUpdate();
+        showToast(error.message, 'error');
+        poll();
+      });
+  }
+
+  function handleQuitClick() {
+    if (!quitArmed) {
+      quitArmed = true;
+      el.quitLilt.textContent = 'Click again to quit';
+      el.quitLilt.dataset.confirm = '1';
+      window.clearTimeout(quitArmTimer);
+      quitArmTimer = window.setTimeout(function () {
+        quitArmed = false;
+        el.quitLilt.textContent = 'Quit Lilt';
+        el.quitLilt.dataset.confirm = '0';
+      }, 5000);
+      return;
+    }
+    window.clearTimeout(quitArmTimer);
+    quitArmed = false;
+    el.quitLilt.disabled = true;
+    el.quitLilt.textContent = 'Quitting…';
+    post('/api/app/quit')
+      .then(function () {
+        showToast('Closing Lilt…', 'ok');
+      })
+      .catch(function (error) {
+        el.quitLilt.disabled = false;
+        el.quitLilt.textContent = 'Quit Lilt';
+        showToast(error.message, 'error');
+      });
+  }
+
+  function diagnosticsText() {
+    var lines = [];
+    var version = (state && state.version) || '';
+    lines.push('Lilt ' + version + ' diagnostics');
+    lines.push('When: ' + new Date().toISOString());
+    if (state) {
+      lines.push('Dashboard: ' + (state.dashboardUrl || ''));
+      lines.push('Data folder: ' + (state.dataDir || ''));
+      lines.push('Backups: ' + (state.backupDir || ''));
+      lines.push('Discord: ' + (state.discord.connected ? 'connected' : state.discord.configured ? state.discord.error || 'connecting' : 'not set up'));
+      lines.push('Spotify: ' + (state.spotify.error ? state.spotify.error : state.spotify.detected ? 'detected' : 'not detected'));
+      var update = state.update || {};
+      lines.push('Update: ' + (update.status || 'idle') + (update.latestVersion ? ' (latest ' + update.latestVersion + ')' : '') + (update.error ? ' - ' + update.error : ''));
+      var checks = (state.diagnostics && state.diagnostics.checks) || [];
+      lines.push('');
+      lines.push('Checks:');
+      for (var i = 0; i < checks.length; i++) {
+        lines.push('- ' + checks[i].label + ': ' + checks[i].headline + ' - ' + checks[i].detail);
+      }
+      var recent = (state.diagnostics && state.diagnostics.recent) || [];
+      if (recent.length > 0) {
+        lines.push('');
+        lines.push('Recent log:');
+        for (var j = 0; j < recent.length; j++) {
+          lines.push('[' + String(recent[j].level || 'info').toUpperCase() + '] ' + (recent[j].message || ''));
+        }
+      }
+    }
+    return lines.join('\n');
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '-1000px';
+      document.body.appendChild(area);
+      area.select();
+      try {
+        if (document.execCommand('copy')) resolve();
+        else reject(new Error('Copy failed.'));
+      } catch (error) {
+        reject(error);
+      }
+      document.body.removeChild(area);
+    });
+  }
+
+  function handleCopyDiagnostics(event) {
+    var button = event.currentTarget;
+    copyText(diagnosticsText())
+      .then(function () {
+        window.clearTimeout(copiedTimer);
+        document.querySelectorAll('#copy-diagnostics, #copy-diagnostics-settings').forEach(function (node) {
+          node.dataset.idle = node.textContent;
+          node.textContent = 'Copied';
+        });
+        showToast('Diagnostics copied to the clipboard.', 'ok');
+        copiedTimer = window.setTimeout(function () {
+          document.querySelectorAll('#copy-diagnostics, #copy-diagnostics-settings').forEach(function (node) {
+            if (node.dataset.idle) node.textContent = node.dataset.idle;
+          });
+        }, 1600);
+      })
+      .catch(function () {
+        showToast('Could not copy diagnostics. Check the clipboard permission and try again.', 'error');
+      });
+    if (button) button.blur();
+  }
+
   function handlePreferencesSubmit(event) {
     event.preventDefault();
     var button = byId('save-preferences');
@@ -1373,8 +1879,7 @@
       idle: 'Clear statistics',
       confirmLabel: 'Click again to clear',
       busy: 'Clearing…',
-      confirmHint:
-        'This deletes all saved listening statistics. Your settings and logs stay. Click the button again to confirm.',
+      confirmHint: 'This deletes all saved plays. Settings and logs stay. Click again to confirm.',
       done: 'Statistics cleared. Settings and logs were kept.',
     },
     'clear-logs': {
@@ -1382,8 +1887,7 @@
       idle: 'Clear logs',
       confirmLabel: 'Click again to clear',
       busy: 'Clearing…',
-      confirmHint:
-        'This empties the local log file. Your settings and statistics stay. Click the button again to confirm.',
+      confirmHint: 'This empties the log file. Settings and statistics stay. Click again to confirm.',
       done: 'Logs cleared. Settings and statistics were kept.',
     },
     'reset-everything': {
@@ -1391,8 +1895,7 @@
       idle: 'Reset everything…',
       confirmLabel: 'Click again to reset all',
       busy: 'Resetting…',
-      confirmHint:
-        'This resets every setting, clears all saved plays and empties the log. Click the button again to confirm.',
+      confirmHint: 'This resets settings, deletes all plays and clears the log. Click again to confirm.',
       done: 'Everything reset. Settings are back to defaults.',
     },
   };
@@ -1498,7 +2001,7 @@
     if (!active) return;
     var box = tabsContainer.getBoundingClientRect();
     var rect = active.getBoundingClientRect();
-    var x = rect.left - box.left - tabsContainer.clientLeft;
+    var x = rect.left - box.left - tabsContainer.clientLeft + (tabsContainer.scrollLeft || 0);
     var y = rect.top - box.top - tabsContainer.clientTop;
     el.tabGlider.style.width = rect.width + 'px';
     el.tabGlider.style.height = rect.height + 'px';
@@ -1508,16 +2011,22 @@
   function selectTab(name, options) {
     var wanted = tabNames.indexOf(name) === -1 ? 'now' : name;
     var focus = Boolean(options && options.focus);
+    var selectedTab = null;
     for (var i = 0; i < el.tabs.length; i++) {
       var tab = el.tabs[i];
       var selected = tab.dataset.tab === wanted;
       tab.setAttribute('aria-selected', selected ? 'true' : 'false');
       tab.tabIndex = selected ? 0 : -1;
+      if (selected) selectedTab = tab;
       if (selected && focus) tab.focus();
     }
     for (var p = 0; p < el.tabPanels.length; p++) {
       var panel = el.tabPanels[p];
       panel.hidden = panel.dataset.panel !== wanted;
+    }
+    if (selectedTab && tabsContainer && tabsContainer.scrollWidth > tabsContainer.clientWidth + 1) {
+      var targetLeft = selectedTab.offsetLeft - (tabsContainer.clientWidth - selectedTab.offsetWidth) / 2;
+      tabsContainer.scrollLeft = Math.max(0, targetLeft);
     }
     moveTabGlider();
     if (!options || options.updateHash !== false) {
@@ -1607,6 +2116,31 @@
   });
   el.testPresence.addEventListener('click', handleTestPresence);
   el.reconnectDiscord.addEventListener('click', handleReconnectDiscord);
+  el.reconnectSpotify.addEventListener('click', handleReconnectSpotify);
+
+  el.controlPrevious.addEventListener('click', function () {
+    sendPlaybackControl('previous');
+  });
+  el.controlPlayPause.addEventListener('click', function () {
+    sendPlaybackControl('playPause');
+  });
+  el.controlNext.addEventListener('click', function () {
+    sendPlaybackControl('next');
+  });
+  el.updatePill.addEventListener('click', function () {
+    selectTab('settings');
+  });
+
+  el.startupToggle.addEventListener('click', handleStartupToggle);
+  el.presenceToggle.addEventListener('click', handlePresenceToggle);
+  el.prefAutoUpdate.addEventListener('change', handleAutoUpdateChange);
+  el.prefOpenOnPlay.addEventListener('change', handleOpenOnPlayChange);
+  el.quitLilt.addEventListener('click', handleQuitClick);
+  el.updateCheck.addEventListener('click', handleUpdateCheck);
+  el.updateDownload.addEventListener('click', handleUpdateDownload);
+  el.updateInstall.addEventListener('click', handleUpdateInstall);
+  el.copyDiagnostics.addEventListener('click', handleCopyDiagnostics);
+  el.copyDiagnosticsSettings.addEventListener('click', handleCopyDiagnostics);
 
   el.seekSlider.addEventListener('input', handleSeekInput);
   el.seekSlider.addEventListener('change', handleSeekChange);

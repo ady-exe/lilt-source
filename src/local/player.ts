@@ -1,10 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import type { Log } from '../log.ts';
-import type { PlayerUpdate, SpotifyStatus } from '../types.ts';
+import type { PlaybackAction, PlaybackSnapshot, PlayerUpdate, SpotifyStatus } from '../types.ts';
+import { NativeMediaProcess } from './media.ts';
 import {
+  parseSmtcActionLine,
   parseSmtcLine,
   parseSmtcSeekLine,
   SMTC_POLL_MS,
+  smtcActionScript,
   smtcHelperScript,
   smtcSeekScript,
   updateFromSample,
@@ -25,6 +29,8 @@ export interface PlaybackSource {
   stop(): void;
   /** Ask the player to jump to a position in the current track. */
   seek(positionMs: number): Promise<void>;
+  /** Play/pause, skip to the next track or go back, when the source supports it. */
+  control?(action: PlaybackAction): Promise<void>;
 }
 
 type SpawnProcess = (
@@ -207,6 +213,73 @@ export class SmtcProcess implements PlaybackSource {
     });
   }
 
+  /**
+   * Fallback play/pause, next and previous commands using a one-shot
+   * PowerShell helper. The packaged app uses the faster native helper.
+   */
+  control(action: PlaybackAction): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const { command, args } = encodedPowerShellCommand(smtcActionScript(action));
+      let child: ChildProcess;
+      try {
+        child = this.spawnImpl(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        this.log?.warn(`Could not start the Windows playback helper: ${detail}`);
+        reject(new Error('Could not reach Spotify to control playback.'));
+        return;
+      }
+
+      let stdout = '';
+      let settled = false;
+      let timer: NodeJS.Timeout | null = null;
+
+      const finish = (result: SmtcSeekResult | null, failure = 'Spotify did not accept that playback command.'): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        this.activeSeeks.delete(child);
+        if (result?.ok) resolve();
+        else reject(new Error(result ? result.error : failure));
+      };
+
+      this.activeSeeks.set(child, (message) => finish(null, message));
+
+      timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // The helper is already gone.
+        }
+        finish(null, 'Spotify took too long to answer.');
+      }, this.seekTimeoutMs);
+      timer.unref?.();
+
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr?.resume();
+      child.on('error', (error: Error) => {
+        this.log?.warn(`Windows playback helper failed: ${error.message}`);
+        finish(null, 'Could not reach Spotify to control playback.');
+      });
+      child.on('close', (code: number | null) => {
+        let parsed: SmtcSeekResult | null = null;
+        for (const line of stdout.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const candidate = parseSmtcActionLine(trimmed);
+          if (candidate) parsed = candidate;
+        }
+        if (!parsed && code !== 0) {
+          this.log?.warn(`Windows playback helper exited with code ${code ?? 'unknown'}.`);
+        }
+        finish(parsed);
+      });
+    });
+  }
+
   private launch(): void {
     if (!this.running) return;
     const generation = ++this.generation;
@@ -269,33 +342,95 @@ export class SmtcProcess implements PlaybackSource {
 }
 
 export interface LocalPlayerOptions {
-  /** Defaults to the real PowerShell helper. */
+  /** Defaults to the native helper in the desktop app, or PowerShell from source. */
   source?: PlaybackSource;
   onUpdate(update: PlayerUpdate): void;
   onStatus(status: SpotifyStatus): void;
   nowEpoch?: () => number;
+  /** Same monotonic clock the app uses; falls back to the sample receipt time. */
+  nowMonotonic?: () => number;
   log?: Log;
+}
+
+/** A timeline jump bigger than this is treated as a seek (or stale data). */
+const JUMP_TOLERANCE_MS = 1500;
+/** How far a sample may sit from an in-app seek before it is treated as stale. */
+const SEEK_GUARD_TOLERANCE_MS = 1200;
+/** How long to ignore pre-seek samples that still carry the old timeline anchor. */
+const SEEK_GUARD_MS = 2500;
+/** An unexplained jump is accepted once two samples in a row agree on it. */
+const JUMP_CONFIRM_MS = 1000;
+
+interface PlaybackClock {
+  trackId: string;
+  positionMs: number;
+  measuredAt: number;
+  isPlaying: boolean;
+  anchorKey: string;
+}
+
+interface SeekGuard {
+  trackId: string;
+  targetMs: number;
+  setAtMono: number;
+  expiresAtMono: number;
+  anchorKey: string;
+}
+
+interface JumpCandidate {
+  trackId: string;
+  positionMs: number;
+  atMono: number;
+}
+
+function anchorKeyOf(sample: SmtcSample): string {
+  if (sample.rawPositionMs === undefined || sample.timelineUpdatedAt === undefined) return '';
+  return [sample.title, sample.artist, sample.durationMs, sample.rawPositionMs, sample.timelineUpdatedAt].join('|');
+}
+
+function defaultPlaybackSource(log?: Log): PlaybackSource {
+  const helper = process.env.LILT_MEDIA_HELPER;
+  if (process.platform === 'win32' && helper && existsSync(helper)) {
+    return new NativeMediaProcess({ helperPath: helper, log });
+  }
+  return new SmtcProcess({ log });
 }
 
 /**
  * Keeps the latest playback state from the local source. Every sample is
  * stamped with the monotonic time at which its position was measured, so the
  * rest of Lilt can extrapolate the lyric clock between samples.
+ *
+ * Spotify's SMTC timeline is refreshed in bursts and can briefly keep an old
+ * position right after a seek. The player therefore ignores pre-seek samples
+ * that still carry the old timeline anchor, and only accepts an unexplained
+ * jump once two samples agree on it. That keeps lyrics locked to the song even
+ * while scrubbing or pressing next/previous.
  */
 export class LocalPlayer {
   private readonly source: PlaybackSource;
   private readonly onUpdate: (update: PlayerUpdate) => void;
   private readonly onStatus: (status: SpotifyStatus) => void;
   private readonly nowEpoch: () => number;
+  private readonly nowMonotonic: (() => number) | null;
 
   private started = false;
   private status: SpotifyStatus = { detected: false, error: null };
+  private clock: PlaybackClock | null = null;
+  private lastSnapshot: PlaybackSnapshot | null = null;
+  private seekGuard: SeekGuard | null = null;
+  private jumpCandidate: JumpCandidate | null = null;
 
   constructor(options: LocalPlayerOptions) {
-    this.source = options.source ?? new SmtcProcess({ log: options.log });
+    this.source = options.source ?? defaultPlaybackSource(options.log);
     this.onUpdate = options.onUpdate;
     this.onStatus = options.onStatus;
     this.nowEpoch = options.nowEpoch ?? (() => Date.now());
+    this.nowMonotonic = options.nowMonotonic ?? null;
+  }
+
+  private monoNow(): number {
+    return this.nowMonotonic ? this.nowMonotonic() : performance.now();
   }
 
   start(): void {
@@ -313,18 +448,130 @@ export class LocalPlayer {
     this.source.stop();
   }
 
+  /** Start the playback helper again, for example after Spotify was restarted. */
+  restart(): void {
+    if (!this.started) return;
+    this.source.stop();
+    this.clock = null;
+    this.lastSnapshot = null;
+    this.seekGuard = null;
+    this.jumpCandidate = null;
+    this.source.start({
+      onSample: (sample, receivedAtMono) => this.handleSample(sample, receivedAtMono),
+      onError: (message) => this.handleError(message),
+    });
+  }
+
   /** Ask the playback source to jump to a new position in the current track. */
-  seek(positionMs: number): Promise<void> {
-    return this.source.seek(positionMs);
+  async seek(positionMs: number): Promise<void> {
+    await this.source.seek(positionMs);
+    const nowMono = this.monoNow();
+    const clock = this.clock;
+    const snapshot = this.lastSnapshot;
+    if (!clock || !snapshot) return;
+    // Spotify may take a moment to publish the new timeline. Keep following
+    // the requested position until a fresh sample confirms it, so the old
+    // sample cannot pull the lyric or progress bar back.
+    this.seekGuard = {
+      trackId: clock.trackId,
+      targetMs: positionMs,
+      setAtMono: nowMono,
+      expiresAtMono: nowMono + SEEK_GUARD_MS,
+      anchorKey: clock.anchorKey,
+    };
+    this.jumpCandidate = null;
+    this.clock = { ...clock, positionMs, measuredAt: nowMono };
+    const moved: PlaybackSnapshot = { ...snapshot, progressMs: positionMs, measuredAt: nowMono };
+    this.lastSnapshot = moved;
+    this.onUpdate({ kind: 'track', snapshot: moved });
+  }
+
+  /** Play/pause, next or previous through Spotify's media session. */
+  control(action: PlaybackAction): Promise<void> {
+    if (!this.source.control) {
+      return Promise.reject(new Error('Spotify playback controls are not available in this build.'));
+    }
+    return this.source.control(action);
   }
 
   private handleSample(sample: SmtcSample, receivedAtMono: number): void {
-    // The helper took the sample a moment before its line reached us; shift
+    // The helper took a sample a moment before its line reached us; shift
     // measuredAt back by that transport delay so the position stays honest.
     const transportDelayMs = Math.min(5000, Math.max(0, this.nowEpoch() - sample.sampledAt));
-    const measuredAt = receivedAtMono - transportDelayMs;
+    const arrivalMono = this.nowMonotonic ? this.nowMonotonic() : receivedAtMono;
+    const measuredAt = arrivalMono - transportDelayMs;
     this.setStatus({ detected: sample.found, error: null });
-    this.onUpdate(updateFromSample(sample, measuredAt));
+
+    const update = updateFromSample(sample, measuredAt);
+    if (update.kind !== 'track') {
+      this.clock = null;
+      this.lastSnapshot = null;
+      this.seekGuard = null;
+      this.jumpCandidate = null;
+      this.onUpdate(update);
+      return;
+    }
+
+    const snapshot = update.snapshot;
+    const trackId = `${snapshot.track.artist}|${snapshot.track.title}|${snapshot.track.durationMs}`;
+    const playing = snapshot.isPlaying;
+    const anchorKey = anchorKeyOf(sample);
+    const nowMono = arrivalMono;
+
+    if (this.seekGuard) {
+      const guard = this.seekGuard;
+      if (guard.trackId !== trackId || nowMono >= guard.expiresAtMono) {
+        this.seekGuard = null;
+      } else {
+        const expectedNow = guard.targetMs + (playing ? Math.max(0, nowMono - guard.setAtMono) : 0);
+        const candidateNow = sample.positionMs + (playing ? Math.max(0, nowMono - measuredAt) : 0);
+        if (!anchorKey || anchorKey === guard.anchorKey) {
+          // Still the old timeline. Wait for Spotify to publish the new spot.
+          if (Math.abs(candidateNow - expectedNow) > SEEK_GUARD_TOLERANCE_MS) return;
+          this.seekGuard = null;
+        } else {
+          // A new timeline anchor means Spotify has processed the seek.
+          this.seekGuard = null;
+        }
+      }
+    }
+
+    const last = this.clock;
+    let accept = !last || last.trackId !== trackId || last.isPlaying !== playing;
+    if (!accept && last) {
+      const predicted = last.positionMs + (last.isPlaying ? Math.max(0, measuredAt - last.measuredAt) : 0);
+      const jump = Math.abs(snapshot.progressMs - predicted);
+      if (anchorKey && anchorKey !== last.anchorKey) {
+        accept = true;
+      } else if (jump <= JUMP_TOLERANCE_MS) {
+        accept = true;
+      } else {
+        const candidate = this.jumpCandidate;
+        if (
+          candidate &&
+          candidate.trackId === trackId &&
+          nowMono - candidate.atMono <= JUMP_CONFIRM_MS &&
+          Math.abs(snapshot.progressMs - candidate.positionMs) <= JUMP_TOLERANCE_MS
+        ) {
+          accept = true;
+        } else {
+          this.jumpCandidate = { trackId, positionMs: snapshot.progressMs, atMono: nowMono };
+          return;
+        }
+      }
+    }
+
+    if (!accept) return;
+    this.jumpCandidate = null;
+    this.clock = {
+      trackId,
+      positionMs: snapshot.progressMs,
+      measuredAt,
+      isPlaying: playing,
+      anchorKey,
+    };
+    this.lastSnapshot = snapshot;
+    this.onUpdate(update);
   }
 
   private handleError(message: string | null): void {
@@ -333,6 +580,10 @@ export class LocalPlayer {
       return;
     }
     // While the helper is unavailable there is no playback to show.
+    this.clock = null;
+    this.lastSnapshot = null;
+    this.seekGuard = null;
+    this.jumpCandidate = null;
     this.setStatus({ detected: false, error: message });
     this.onUpdate({ kind: 'nothing' });
   }

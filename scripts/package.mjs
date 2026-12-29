@@ -92,6 +92,33 @@ async function main() {
   const webView2License = join(webView2Dir, 'LICENSE.txt');
   const webView2Notice = join(webView2Dir, 'NOTICE.txt');
 
+  step('Compiling the native Windows media helper (LiltMedia.exe)');
+  const buildDir = resolve(root, 'build');
+  mkdirSync(buildDir, { recursive: true });
+  const mediaOut = join(buildDir, 'LiltMedia.exe');
+  const winMetadata = join(process.env.WINDIR || 'C:\\Windows', 'System32', 'WinMetadata');
+  const mediaRefs = [
+    '/r:System.dll',
+    '/r:System.Core.dll',
+    '/r:System.Runtime.dll',
+    '/r:System.Runtime.WindowsRuntime.dll',
+    '/r:System.Runtime.InteropServices.WindowsRuntime.dll',
+  ];
+  for (const name of ['Windows.Foundation', 'Windows.Foundation.Collections', 'Windows.Media', 'Windows.Media.Control', 'Windows.Media.Playback', 'Windows.Storage.Streams']) {
+    const reference = join(winMetadata, `${name}.winmd`);
+    if (existsSync(reference)) mediaRefs.push(`/r:${reference}`);
+  }
+  run(CSC, [
+    '/nologo',
+    '/target:exe',
+    '/platform:x64',
+    '/optimize+',
+    ...mediaRefs,
+    `/out:${mediaOut}`,
+    resolve(root, 'src/media/Program.cs'),
+  ]);
+  if (!existsSync(mediaOut)) throw new Error('The C# compiler did not write build/LiltMedia.exe.');
+
   step('Preparing the Node single-executable blob (backend)');
   const bundlePath = resolve(root, 'build/lilt.cjs');
   const blobPath = resolve(root, 'build/sea-prep.blob');
@@ -114,7 +141,6 @@ async function main() {
   if (!existsSync(blobPath)) throw new Error('Node did not write the SEA blob.');
 
   step('Creating build/LiltBackend.exe');
-  const buildDir = resolve(root, 'build');
   const backendPath = join(buildDir, 'LiltBackend.exe');
   copyFileSync(process.execPath, backendPath);
   await stampVersion(backendPath, 'background service', iconPath);
@@ -146,6 +172,7 @@ async function main() {
     `/r:${webView2Core}`,
     `/r:${webView2WinForms}`,
     `/resource:${backendPath},lilt.backend.exe`,
+    `/resource:${mediaOut},lilt.media.exe`,
     `/resource:${webView2Core},lilt.webview2.core.dll`,
     `/resource:${webView2WinForms},lilt.webview2.winforms.dll`,
     `/resource:${webView2Loader},lilt.webview2.loader.dll`,
