@@ -1,9 +1,17 @@
 {
   "name": "lilt",
   "version": "2.4.3",
-  "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Show the Spotify lyric you're hearing as your Discord status.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ady-exe/lilt-source.git"
+  },
+  "homepage": "https://github.com/ady-exe/lilt#readme",
+  "bugs": {
+    "url": "https://github.com/ady-exe/lilt/issues"
+  },
   "engines": {
     "node": ">=24"
   },

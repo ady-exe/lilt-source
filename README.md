@@ -10,6 +10,11 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
+**License:** Lilt is free and open source under the [MIT License](LICENSE). You
+can use, modify, share and redistribute it, including commercially, as long as
+the copyright and permission notice are kept. The source code lives at
+[`ady-exe/lilt-source`](https://github.com/ady-exe/lilt-source).
+
 Version **2.4.3** polishes the mini-player and track notification and cleans up the source tree:
 
 - **Mini-player layout.** The card is 384×140 logical pixels. The transport
@@ -347,9 +352,10 @@ with a **free Spotify account**: no Spotify Premium, no Spotify Developer
 application, no Client ID and no Spotify login. It reads the Spotify **desktop
 app's** Windows media session on the same PC.
 
-This is the private source repository. The public release repository
-([`ady-exe/lilt`](https://github.com/ady-exe/lilt)) holds only the README, guide,
-licence, screenshots and release downloads.
+This is the open-source repository, public at
+[`ady-exe/lilt-source`](https://github.com/ady-exe/lilt-source). The release
+repository ([`ady-exe/lilt`](https://github.com/ady-exe/lilt)) holds the README,
+guide, licence, screenshots and release downloads.
 
 The end-user walkthrough lives in [`guide.md`](guide.md) (a copy is published in
 the public repository as its setup guide).
@@ -1202,9 +1208,16 @@ Lilt was inspired by the idea behind
 [Statusify](https://github.com/KurepaBoss/Statusify), but it is an independent
 project: its own design, code and feature set.
 
+Lilt's application code is human-written, with AI assistance used for review,
+error correction, clarification, refactoring suggestions and tests. AI tools
+were also used for documentation, visual assets and parts of the dashboard
+styling; everything AI-assisted was reviewed and tested against the real app.
+
 ## License
 
-Proprietary freeware. Copyright (c) 2026 ady. All rights reserved. See
-[`LICENSE`](LICENSE). Third-party components bundled with the desktop window
-are covered by [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt). The public
-repository contains no source code.
+[MIT License](LICENSE). Copyright (c) 2026 ady.
+
+You are free to use, copy, modify, merge, publish, distribute, sublicense
+and/or sell copies of Lilt, provided the copyright and permission notice are
+kept. Third-party components bundled with the desktop window are covered by
+[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).
