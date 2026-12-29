@@ -26,6 +26,7 @@ namespace LiltMedia
         private static int lastManagerRefresh = Environment.TickCount;
         private static int pollMs = 120;
         private static int parentPid;
+        private static int pollsSinceCollect;
 
         private static int Main(string[] args)
         {
@@ -75,9 +76,27 @@ namespace LiltMedia
                 if (handled) continue;
 
                 Sample();
+                ReleaseWinRtGarbage();
                 SleepUnlessCommanded();
             }
             return 0;
+        }
+
+        /// <summary>
+        /// WinRT session/media objects are runtime-callable wrappers with native
+        /// buffers that are only released by finalizers. This process has a tiny
+        /// managed heap, so the GC can otherwise wait minutes while native memory
+        /// grows by a megabyte a second. Collect briefly every few seconds to
+        /// keep the helper flat (usually 30-45 MB) for the whole session.
+        /// </summary>
+        private static void ReleaseWinRtGarbage()
+        {
+            pollsSinceCollect++;
+            if (pollsSinceCollect < 40) return;
+            pollsSinceCollect = 0;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
         }
 
         private static void ReadCommands()

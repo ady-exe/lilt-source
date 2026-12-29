@@ -146,7 +146,7 @@ namespace LiltDesktop
                 Directory.CreateDirectory(webViewDataDir);
                 // Trim background work the local dashboard never needs. Extra
                 // arguments from the environment are kept for diagnostics/CDP.
-                string browserArgs = "--disable-background-networking --disable-component-update --disable-sync --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+                string browserArgs = "--disable-background-networking --disable-component-update --disable-sync --no-first-run";
                 string extraArgs = Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
                 if (!string.IsNullOrEmpty(extraArgs)) browserArgs = browserArgs + " " + extraArgs;
                 CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(browserArgs);

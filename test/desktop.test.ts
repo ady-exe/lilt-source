@@ -67,6 +67,9 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(program, /Environment\.SetEnvironmentVariable\(names\[i\], null\)/);
   assert.match(support, /class SelfUpdater/);
   assert.match(support, /File\.Replace\(temp, target, backup, true\)/);
+  assert.match(support, /File\.Move\(target, backup\)/, 'ReplaceFile fallback moves the old exe aside instead of deleting it');
+  assert.match(support, /File\.Move\(backup, target\)/, 'fallback restores the old exe when installing the new one fails');
+  assert.doesNotMatch(support, /if \(File\.Exists\(target\)\) File\.Delete\(target\);\s*File\.Move\(temp, target\)/);
   const updater = support.slice(support.indexOf('internal static class SelfUpdater'));
   assert.doesNotMatch(updater, /APPDATA|ApplicationData|config\.json|statistics\.db/i, 'the updater never touches settings or statistics');
   assert.match(program, /AssemblyResolve \+= EmbeddedAssemblies\.Resolve/);
@@ -74,6 +77,9 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(program, /Microsoft\.Web\.WebView2\.WinForms\.dll/);
   assert.match(browser, /SetLoaderDllFolderPath/);
   assert.match(browser, /EnsureCoreWebView2Async/);
+  assert.doesNotMatch(browser, /msSmartScreenProtection/, 'WebView2 keeps SmartScreen protection enabled');
+  assert.doesNotMatch(browser, /--disable-features/, 'no security-related Chromium feature is disabled');
+  assert.match(browser, /--disable-background-networking/);
   assert.match(browser, /NewWindowRequested/);
   assert.match(browser, /NavigationStarting/);
 

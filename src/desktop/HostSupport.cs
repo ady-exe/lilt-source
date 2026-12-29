@@ -678,34 +678,91 @@ namespace LiltDesktop
                 {
                     try
                     {
+                        // If an earlier fallback moved the original aside but could
+                        // not finish, put it back before trying again.
+                        if (!File.Exists(target) && File.Exists(backup))
+                        {
+                            try { File.Move(backup, target); } catch { }
+                        }
                         File.Copy(source, temp, true);
-                        try { if (File.Exists(backup)) File.Delete(backup); } catch { }
                         try
                         {
+                            if (File.Exists(backup)) File.Delete(backup);
                             File.Replace(temp, target, backup, true);
+                            replaced = true;
                         }
-                        catch
+                        catch (Exception replaceError)
                         {
-                            if (File.Exists(target)) File.Delete(target);
-                            File.Move(temp, target);
+                            // Rollback-safe fallback for filesystems that do not
+                            // support ReplaceFile: move the old Lilt.exe aside,
+                            // move the new one in, and restore the old one if that
+                            // fails. The old executable is never deleted first.
+                            bool hadOriginal = File.Exists(target);
+                            bool movedOriginal = false;
+                            lastError = replaceError;
+                            if (hadOriginal)
+                            {
+                                File.Move(target, backup);
+                                movedOriginal = true;
+                            }
+                            try
+                            {
+                                File.Move(temp, target);
+                                replaced = true;
+                            }
+                            catch (Exception moveError)
+                            {
+                                lastError = moveError;
+                                if (movedOriginal)
+                                {
+                                    try
+                                    {
+                                        if (File.Exists(target)) File.Delete(target);
+                                        File.Move(backup, target);
+                                    }
+                                    catch (Exception restoreError)
+                                    {
+                                        lastError = restoreError;
+                                    }
+                                }
+                            }
                         }
-                        replaced = true;
                     }
                     catch (Exception ex)
                     {
                         lastError = ex;
+                    }
+                    if (!replaced)
+                    {
+                        try { if (File.Exists(temp)) File.Delete(temp); } catch { }
                         Thread.Sleep(350);
                     }
                 }
                 try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-                try { if (File.Exists(backup)) File.Delete(backup); } catch { }
 
                 if (!replaced)
                 {
-                    HostLog.Write("Updater could not replace Lilt.exe: " + (lastError != null ? lastError.Message : "unknown error"));
-                    Launch(target);
+                    // Never throw away the only remaining copy: if the fallback
+                    // moved the old exe aside and restoring failed, keep the .old
+                    // file where the user (or a later run) can recover it.
+                    try
+                    {
+                        if (!File.Exists(target) && File.Exists(backup)) File.Move(backup, target);
+                    }
+                    catch (Exception restoreError)
+                    {
+                        lastError = restoreError;
+                    }
+                    string detail = lastError != null ? lastError.Message : "unknown error";
+                    if (!File.Exists(target) && File.Exists(backup))
+                    {
+                        detail += " (the previous Lilt.exe is kept at " + backup + ")";
+                    }
+                    HostLog.Write("Updater could not replace Lilt.exe: " + detail);
+                    if (File.Exists(target)) Launch(target);
                     return 1;
                 }
+                try { if (File.Exists(backup)) File.Delete(backup); } catch { }
                 HostLog.Write("Update installed; starting Lilt " + HostInfo.Version + ".");
                 Launch(target);
                 return 0;
@@ -720,8 +777,11 @@ namespace LiltDesktop
 
         private static void Launch(string path)
         {
+            // Start the exe directly. ShellExecute can ask for write access to
+            // the install folder, which a read-only/permission-limited folder
+            // refuses; CreateProcess only needs read/execute to start Lilt.
             ProcessStartInfo info = new ProcessStartInfo(path);
-            info.UseShellExecute = true;
+            info.UseShellExecute = false;
             info.WorkingDirectory = Path.GetDirectoryName(path);
             Process.Start(info);
         }
