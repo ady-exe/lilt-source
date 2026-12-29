@@ -58,6 +58,13 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(program, /--startup/);
   assert.match(program, /--apply-update/);
   assert.match(program, /SelfUpdater\.ApplyUpdate/);
+  // A copy launched from a browser must ignore test/instance variables that
+  // browser may have inherited from a development parent.
+  assert.match(program, /SanitizeBrowserInheritedEnvironment\(\)/);
+  assert.match(program, /CreateToolhelp32Snapshot/);
+  assert.match(program, /lower == "brave\.exe"/);
+  assert.match(program, /"LILT_DATA_DIR", "LILT_BACKUP_DIR", "LILT_PORT", "LILT_INSTANCE_SUFFIX"/);
+  assert.match(program, /Environment\.SetEnvironmentVariable\(names\[i\], null\)/);
   assert.match(support, /class SelfUpdater/);
   assert.match(support, /File\.Replace\(temp, target, backup, true\)/);
   const updater = support.slice(support.indexOf('internal static class SelfUpdater'));

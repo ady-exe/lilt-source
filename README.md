@@ -270,8 +270,13 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
   `LiltMedia.exe`, the WebView2 DLLs), refreshes them when the host executable is
   newer than the extracted copy (so rebuilt same-version test builds update too),
   removes older version folders, then hooks `AssemblyResolve` and
-  `CoreWebView2Environment.SetLoaderDllFolderPath`. The manifest declares
-  `asInvoker` (no UAC prompt) and per-monitor DPI awareness.
+  `CoreWebView2Environment.SetLoaderDllFolderPath`. If `Lilt.exe` was launched
+  directly by a web browser (for example running a fresh download from the
+  browser's downloads bubble), it first clears `LILT_*` and `WEBVIEW2_*`
+  variables the browser may have inherited from a development/test parent, so
+  the copy always opens the real data folder and port instead of a temporary
+  test one. The manifest declares `asInvoker` (no UAC prompt) and per-monitor
+  DPI awareness.
 - `LiltApplication.cs` owns the tray icon and lifetime. `PortChooser` uses
   `LILT_PORT` when set, otherwise 43820 or the next free port
   (`PortChooser.DefaultPort`..+40). `BackendService` starts

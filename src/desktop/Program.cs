@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -21,6 +22,114 @@ namespace LiltDesktop
         private const string MutexName = "Local\\LiltDesktopApp";
         private const string ShowEventName = "Local\\LiltDesktopShow";
         private const string QuitEventName = "Local\\LiltDesktopQuit";
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        private struct PROCESSENTRY32
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern bool Process32First(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern bool Process32Next(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        /// <summary>
+        /// If Lilt.exe was launched by a web browser (for example running a
+        /// freshly downloaded copy from the Downloads bubble), ignore any
+        /// LILT_* / WEBVIEW2_* variables that browser may have inherited from a
+        /// development/test parent. That stops a browser-launched copy from
+        /// opening a temporary test data folder or port instead of the user's
+        /// real data. Normal launches from Explorer, PowerShell or the tray are
+        /// untouched, as are environment variables set on purpose there.
+        /// </summary>
+        private static void SanitizeBrowserInheritedEnvironment()
+        {
+            try
+            {
+                uint self = (uint)Process.GetCurrentProcess().Id;
+                IntPtr snapshot = CreateToolhelp32Snapshot(0x00000002, 0);
+                if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return;
+                uint parentPid = 0;
+                string parentName = null;
+                try
+                {
+                    PROCESSENTRY32 entry = new PROCESSENTRY32();
+                    entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+                    if (Process32First(snapshot, ref entry))
+                    {
+                        do
+                        {
+                            if (entry.th32ProcessID == self)
+                            {
+                                parentPid = entry.th32ParentProcessID;
+                                break;
+                            }
+                        } while (Process32Next(snapshot, ref entry));
+                    }
+                    if (parentPid != 0)
+                    {
+                        PROCESSENTRY32 parent = new PROCESSENTRY32();
+                        parent.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+                        if (Process32First(snapshot, ref parent))
+                        {
+                            do
+                            {
+                                if (parent.th32ProcessID == parentPid)
+                                {
+                                    parentName = parent.szExeFile;
+                                    break;
+                                }
+                            } while (Process32Next(snapshot, ref parent));
+                        }
+                    }
+                }
+                finally
+                {
+                    CloseHandle(snapshot);
+                }
+                if (string.IsNullOrEmpty(parentName)) return;
+                string lower = parentName.ToLowerInvariant();
+                bool browser = lower == "brave.exe" || lower == "chrome.exe" || lower == "msedge.exe"
+                    || lower == "firefox.exe" || lower == "opera.exe" || lower == "vivaldi.exe"
+                    || lower == "arc.exe" || lower == "chromium.exe" || lower == "waterfox.exe"
+                    || lower == "librewolf.exe" || lower == "floorp.exe" || lower == "zen.exe"
+                    || lower == "tor.exe";
+                if (!browser) return;
+                string[] names = new string[]
+                {
+                    "LILT_DATA_DIR", "LILT_BACKUP_DIR", "LILT_PORT", "LILT_INSTANCE_SUFFIX",
+                    "LILT_UPDATE_DIR", "LILT_UPDATE_API_URL", "LILT_UPDATE_CHECK", "LILT_MEDIA_HELPER",
+                    "LILT_NO_OPEN", "LILT_HOSTED", "LILT_DESKTOP_HOST", "LILT_EXE_PATH",
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+                };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    Environment.SetEnvironmentVariable(names[i], null);
+                }
+            }
+            catch
+            {
+                // Parent detection is best effort; startup continues normally.
+            }
+        }
 
         /// <summary>
         /// Optional suffix for development/testing (LILT_INSTANCE_SUFFIX) so a
@@ -42,6 +151,8 @@ namespace LiltDesktop
         [STAThread]
         private static int Main(string[] args)
         {
+            // Do this before reading any more environment configuration.
+            SanitizeBrowserInheritedEnvironment();
             string suffix = InstanceSuffix();
             string mutexName = MutexName + suffix;
             string showName = ShowEventName + suffix;
