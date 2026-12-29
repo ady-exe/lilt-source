@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -46,6 +47,9 @@ namespace LiltDesktop
     /// </summary>
     internal sealed class BrowserWindow : Form
     {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
         private readonly string url;
         private readonly string origin;
         private readonly string webViewDataDir;
@@ -93,6 +97,36 @@ namespace LiltDesktop
         {
             get { return allowClose; }
             set { allowClose = value; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyDarkTitleBar();
+        }
+
+        /// <summary>
+        /// Ask DWM for a dark title bar (Windows 10 1809+) and, on Windows 11,
+        /// tint its caption/border/text to match the dashboard instead of the
+        /// default white title bar.
+        /// </summary>
+        private void ApplyDarkTitleBar()
+        {
+            try
+            {
+                int enabled = 1;
+                if (DwmSetWindowAttribute(Handle, 20, ref enabled, sizeof(int)) != 0)
+                {
+                    DwmSetWindowAttribute(Handle, 19, ref enabled, sizeof(int));
+                }
+                int caption = 0x00180D0A; // COLORREF (0x00BBGGRR) for #0A0D18
+                DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
+                int text = 0x00EAF2F7; // #F7F2EA
+                DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));
+                int border = 0x00201C1A; // #1A1C20
+                DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));
+            }
+            catch { }
         }
 
         protected override void OnLoad(EventArgs e)

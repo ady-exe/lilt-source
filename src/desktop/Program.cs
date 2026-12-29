@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -21,15 +22,37 @@ namespace LiltDesktop
         private const string ShowEventName = "Local\\LiltDesktopShow";
         private const string QuitEventName = "Local\\LiltDesktopQuit";
 
+        /// <summary>
+        /// Optional suffix for development/testing (LILT_INSTANCE_SUFFIX) so a
+        /// test build can run beside an already-running Lilt. Empty normally.
+        /// </summary>
+        private static string InstanceSuffix()
+        {
+            string raw = Environment.GetEnvironmentVariable("LILT_INSTANCE_SUFFIX");
+            if (string.IsNullOrEmpty(raw)) return "";
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < raw.Length && builder.Length < 32; i++)
+            {
+                char c = raw[i];
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') builder.Append(c);
+            }
+            return builder.Length == 0 ? "" : "-" + builder.ToString();
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
+            string suffix = InstanceSuffix();
+            string mutexName = MutexName + suffix;
+            string showName = ShowEventName + suffix;
+            string quitName = QuitEventName + suffix;
+
             if (HasFlag(args, "--quit"))
             {
                 // Ask a running Lilt window to quit cleanly (used by scripts and tests).
                 try
                 {
-                    using (EventWaitHandle quitEvent = EventWaitHandle.OpenExisting(QuitEventName))
+                    using (EventWaitHandle quitEvent = EventWaitHandle.OpenExisting(quitName))
                     {
                         quitEvent.Set();
                     }
@@ -39,14 +62,14 @@ namespace LiltDesktop
             }
 
             bool createdNew;
-            Mutex mutex = new Mutex(true, MutexName, out createdNew);
+            Mutex mutex = new Mutex(true, mutexName, out createdNew);
             if (!createdNew)
             {
                 mutex.Dispose();
                 // A second launch just brings the running window to the front.
                 try
                 {
-                    using (EventWaitHandle showEvent = EventWaitHandle.OpenExisting(ShowEventName))
+                    using (EventWaitHandle showEvent = EventWaitHandle.OpenExisting(showName))
                     {
                         showEvent.Set();
                     }
@@ -60,8 +83,8 @@ namespace LiltDesktop
             try
             {
                 HostLog.Init(HostPaths.DataDir());
-                show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-                quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
+                show = new EventWaitHandle(false, EventResetMode.AutoReset, showName);
+                quit = new EventWaitHandle(false, EventResetMode.AutoReset, quitName);
 
                 string localBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lilt");
                 string appDir = Path.Combine(localBase, "app", HostInfo.Version);

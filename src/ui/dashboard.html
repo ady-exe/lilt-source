@@ -42,10 +42,11 @@
 
     <nav class="tabs-bar" aria-label="Dashboard sections">
       <div class="tabs" role="tablist" aria-label="Dashboard sections">
-        <button type="button" class="tab" id="tab-now" role="tab" aria-selected="true" aria-controls="panel-now" data-tab="now">Now playing</button>
-        <button type="button" class="tab" id="tab-customize" role="tab" aria-selected="false" aria-controls="panel-customize" data-tab="customize" tabindex="-1">Customize</button>
-        <button type="button" class="tab" id="tab-statistics" role="tab" aria-selected="false" aria-controls="panel-statistics" data-tab="statistics" tabindex="-1">Statistics</button>
-        <button type="button" class="tab" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs" tabindex="-1">Logs</button>
+        <span class="tab-glider" id="tab-glider" aria-hidden="true"></span>
+        <button type="button" class="tab" id="tab-now" role="tab" aria-selected="true" aria-controls="panel-now" data-tab="now"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 4.4l5.4 3.6-5.4 3.6z"/></svg><span>Now playing</span></button>
+        <button type="button" class="tab" id="tab-customize" role="tab" aria-selected="false" aria-controls="panel-customize" data-tab="customize" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5h6.2"/><circle cx="10.4" cy="5" r="1.6"/><path d="M12 5h1.5"/><path d="M2.5 11h1.7"/><circle cx="5.8" cy="11" r="1.6"/><path d="M7.4 11h6.1"/></svg><span>Customize</span></button>
+        <button type="button" class="tab" id="tab-statistics" role="tab" aria-selected="false" aria-controls="panel-statistics" data-tab="statistics" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 13V9.5"/><path d="M6.3 13V6.5"/><path d="M9.7 13V8"/><path d="M13 13V3.5"/></svg><span>Statistics</span></button>
+        <button type="button" class="tab" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8h2.4l1.6-4.2 2.3 8.2 1.7-4H14"/></svg><span>Logs</span></button>
       </div>
     </nav>
 
@@ -101,6 +102,7 @@
 
       <div class="tab-panel" id="panel-customize" role="tabpanel" aria-labelledby="tab-customize" data-panel="customize" hidden>
         <div class="customize-grid">
+        <div class="customize-side">
         <form class="panel" id="connections-form" autocomplete="off" novalidate>
           <div class="panel-head">
             <div>
@@ -133,6 +135,21 @@
             </div>
           </div>
         </form>
+
+        <aside class="panel tips-panel" aria-label="Good to know">
+          <div class="panel-head">
+            <div>
+              <h2>Good to know</h2>
+              <p>A few things about how Lilt behaves on this PC.</p>
+            </div>
+          </div>
+          <ul class="tips-list">
+            <li><strong>No account, no login.</strong><span>Your Discord Application ID is the only thing you need to paste.</span></li>
+            <li><strong>Private by design.</strong><span>Settings, statistics and logs stay in your Lilt data folder on this PC.</span></li>
+            <li><strong>Closing the window keeps Lilt running.</strong><span>Use <b>Quit Lilt</b> in the tray menu to stop it completely.</span></li>
+          </ul>
+        </aside>
+        </div>
 
         <form class="panel" id="preferences-form" autocomplete="off" novalidate>
           <div class="panel-head">
@@ -395,7 +412,7 @@
     </main>
 
     <footer class="footer">
-      <span>Lilt <span id="version">2.0.0</span></span>
+      <span>Lilt <span id="version">2.1.0</span></span>
       <span class="sep" aria-hidden="true">·</span>
       <span>Runs only on this PC</span>
       <span class="sep" aria-hidden="true">·</span>

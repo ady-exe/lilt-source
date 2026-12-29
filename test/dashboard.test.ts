@@ -9,17 +9,23 @@ const js = readSource('src/ui/dashboard.js');
 const css = readSource('src/ui/dashboard.css');
 
 test('dashboard tabs wire every tab button to one panel and open on Now playing', () => {
-  const tabs: Array<{ name: string; label: string; tag: string }> = [];
-  const tabPattern = /<button\b[^>]*class="tab"[^>]*>([^<]+)<\/button>/g;
+  const tabs: Array<{ name: string; label: string; tag: string; inner: string }> = [];
+  const tabPattern = /<button\b[^>]*class="tab"[^>]*>([\s\S]*?)<\/button>/g;
   for (const match of html.matchAll(tabPattern)) {
     const tag = match[0];
+    const inner = match[1] ?? '';
     const name = /data-tab="([a-z]+)"/.exec(tag)?.[1];
     assert.ok(name, 'every tab has a data-tab name');
-    tabs.push({ name, label: (match[1] ?? '').trim(), tag });
+    const label = inner.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    tabs.push({ name, label, tag, inner });
   }
   assert.deepEqual(tabs.map((tab) => tab.name), ['now', 'customize', 'statistics', 'logs']);
   assert.deepEqual(tabs.map((tab) => tab.label), ['Now playing', 'Customize', 'Statistics', 'Logs']);
+  for (const tab of tabs) {
+    assert.match(tab.inner, /^<svg\b[^>]*aria-hidden="true"[\s\S]*<\/svg><span>/, `${tab.name} has a decorative icon before its label`);
+  }
   assert.match(html, /<div class="tabs" role="tablist" aria-label="Dashboard sections">/);
+  assert.match(html, /<span class="tab-glider" id="tab-glider" aria-hidden="true"><\/span>/);
 
   const panels = new Map<string, string>();
   const panelPattern = /<div\b[^>]*class="tab-panel[^"]*"[^>]*>/g;
@@ -45,7 +51,7 @@ test('dashboard tabs wire every tab button to one panel and open on Now playing'
     } else {
       assert.match(tab.tag, /tabindex="-1"/, `${tab.name} is out of the tab order until selected`);
     }
-    if (tab.name === 'now') assert.doesNotMatch(tab.tag, /hidden/);
+    if (tab.name === 'now') assert.doesNotMatch(tab.tag, /\shidden(?=[\s>=])/, 'the selected tab is not hidden');
   }
   assert.equal(selectedCount, 1, 'exactly one tab starts selected');
 
@@ -113,16 +119,32 @@ test('dashboard script supports click, arrow-key, Home/End, hash and hashchange 
   assert.match(js, /location\.hash/);
   assert.match(js, /addEventListener\('hashchange'/);
   assert.match(js, /window\.scrollTo\(0, 0\)/);
+  // The active-tab pill glides between tabs and repositions when the layout changes.
+  assert.match(js, /function moveTabGlider\(\)/);
+  assert.match(js, /el\.tabGlider\.style\.transform/);
+  assert.match(js, /addEventListener\('resize', moveTabGlider\)/);
+  assert.match(js, /classList\.add\('tabs--ready'\)/);
+  // The sticky tab bar only gets its glass background while stuck to the top.
+  assert.match(js, /function updateTabsBar\(\)/);
+  assert.match(js, /classList\.toggle\('is-stuck', stuck\)/);
+  assert.match(js, /addEventListener\('scroll', updateTabsBar, \{ passive: true \}\)/);
   // The dashboard reflects the tray's presence pause in its status note.
-  assert.ok(js.includes("Discord presence paused from the tray icon"));
+  assert.ok(js.includes('Discord presence paused from the tray icon'));
 });
 
 test('dashboard styles define the tab bar, panel animation and responsive grids', () => {
-  for (const selector of ['.tabs-bar', '.tabs', '.tab', '.tab[aria-selected="true"]', '.tab-panel:not([hidden])', '.customize-grid', '.logs-grid', '.panels']) {
+  for (const selector of ['.tabs-bar', '.tabs', '.tab-glider', '.tab', '.tab[aria-selected="true"]', '.tab-panel:not([hidden])', '.customize-grid', '.logs-grid', '.panels']) {
     assert.ok(css.includes(selector), `dashboard.css styles ${selector}`);
   }
   assert.match(css, /@keyframes tab-in/);
-  assert.match(css, /\.tab-panel--now\s*\{[^}]*max-width|\.tab-panel--now\s*\{[^}]*width:\s*min\(100%,\s*780px\)/);
+  assert.match(css, /\.tabs:not\(\.tabs--ready\)\s+\.tab-glider\s*\{[^}]*transition:\s*none/);
+  assert.match(css, /\.tab-panel--now\s*\{[^}]*width:\s*min\(100%,\s*820px\)/);
+  assert.match(css, /::-webkit-scrollbar-thumb/);
+  assert.match(css, /\.tabs-bar\s*\{[^}]*position:\s*sticky/);
+  assert.match(css, /\.tabs-bar\.is-stuck\s*\{/);
+  assert.match(css, /\.tips-panel/);
+  // The "Good to know" card sits in the Customize tab's left column.
+  assert.match(html, /<div class="customize-side">[\s\S]*id="connections-form"[\s\S]*<aside class="panel tips-panel"/);
   assert.match(css, /@media \(max-width: 900px\)\s*\{[^}]*\.customize-grid[\s\S]*?\.logs-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   assert.match(css, /@media \(max-width: 620px\)\s*\{[\s\S]*?\.tabs\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 });

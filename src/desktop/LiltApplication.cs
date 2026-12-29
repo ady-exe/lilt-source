@@ -22,6 +22,7 @@ namespace LiltDesktop
         private readonly EventWaitHandle showEvent;
         private readonly EventWaitHandle quitEvent;
         private readonly string dataDir;
+        private readonly string webViewDataDir;
         private readonly string dashboardUrl;
         private readonly int port;
         private readonly Icon appIcon;
@@ -55,6 +56,22 @@ namespace LiltDesktop
             this.quitEvent = quitEvent;
             this.dataDir = HostPaths.DataDir();
             HostLog.Init(this.dataDir);
+
+            // A test/development instance suffix also gets its own WebView2 profile,
+            // so it can run beside an installed Lilt without sharing the browser cache.
+            string webViewDirName = "WebView2";
+            string suffix = Environment.GetEnvironmentVariable("LILT_INSTANCE_SUFFIX");
+            if (!string.IsNullOrEmpty(suffix))
+            {
+                StringBuilder safe = new StringBuilder();
+                for (int i = 0; i < suffix.Length && safe.Length < 32; i++)
+                {
+                    char c = suffix[i];
+                    if (char.IsLetterOrDigit(c) || c == '-' || c == '_') safe.Append(c);
+                }
+                if (safe.Length > 0) webViewDirName = "WebView2-" + safe.ToString();
+            }
+            this.webViewDataDir = Path.Combine(localBase, webViewDirName);
 
             bool startInBrowser = HasFlag(args, "--browser");
             bool startHidden = startInBrowser || HasFlag(args, "--tray") || HasFlag(args, "--minimized") || HasFlag(args, "--no-open")
@@ -257,7 +274,7 @@ namespace LiltDesktop
                 {
                     window = new BrowserWindow(
                         dashboardUrl,
-                        Path.Combine(localBase, "WebView2"),
+                        webViewDataDir,
                         appIcon,
                         delegate(string message) { OnBrowserInitFailed(message); },
                         delegate { OnWindowHidden(); },

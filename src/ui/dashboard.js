@@ -100,6 +100,7 @@
     // Tabs
     tabs: document.querySelectorAll('.tab'),
     tabPanels: document.querySelectorAll('.tab-panel'),
+    tabGlider: byId('tab-glider'),
   };
 
   var state = null;
@@ -1472,6 +1473,37 @@
   for (var tabIndex = 0; tabIndex < el.tabs.length; tabIndex++) {
     if (el.tabs[tabIndex].dataset.tab) tabNames.push(el.tabs[tabIndex].dataset.tab);
   }
+  var tabsContainer = el.tabs.length > 0 ? el.tabs[0].parentNode : null;
+  var tabsBar = tabsContainer ? tabsContainer.parentNode : null;
+
+  // Give the sticky tab bar its glass background only while it is stuck to
+  // the top of the window, so it blends cleanly into the page at rest.
+  function updateTabsBar() {
+    if (!tabsBar || !tabsBar.classList) return;
+    var stuck = tabsBar.getBoundingClientRect().top <= 1 && window.scrollY > 0;
+    tabsBar.classList.toggle('is-stuck', stuck);
+  }
+
+  // Slide the gradient pill under the selected tab. It is positioned from the
+  // real layout rectangles, so it also follows the 2x2 grid on narrow screens.
+  function moveTabGlider() {
+    if (!el.tabGlider || !el.tabs.length || !tabsContainer) return;
+    var active = null;
+    for (var i = 0; i < el.tabs.length; i++) {
+      if (el.tabs[i].getAttribute('aria-selected') === 'true') {
+        active = el.tabs[i];
+        break;
+      }
+    }
+    if (!active) return;
+    var box = tabsContainer.getBoundingClientRect();
+    var rect = active.getBoundingClientRect();
+    var x = rect.left - box.left - tabsContainer.clientLeft;
+    var y = rect.top - box.top - tabsContainer.clientTop;
+    el.tabGlider.style.width = rect.width + 'px';
+    el.tabGlider.style.height = rect.height + 'px';
+    el.tabGlider.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+  }
 
   function selectTab(name, options) {
     var wanted = tabNames.indexOf(name) === -1 ? 'now' : name;
@@ -1487,6 +1519,7 @@
       var panel = el.tabPanels[p];
       panel.hidden = panel.dataset.panel !== wanted;
     }
+    moveTabGlider();
     if (!options || options.updateHash !== false) {
       try {
         var target = wanted === 'now' ? location.pathname + location.search : '#' + wanted;
@@ -1498,6 +1531,7 @@
       }
     }
     if (!options || options.scroll !== false) window.scrollTo(0, 0);
+    updateTabsBar();
   }
 
   function handleTabClick(event) {
@@ -1530,6 +1564,20 @@
     }
     selectTab(tabNames.indexOf(initial) === -1 ? 'now' : initial, { scroll: false, updateHash: false });
   })();
+
+  window.addEventListener('resize', moveTabGlider);
+  window.addEventListener('resize', updateTabsBar);
+  window.addEventListener('scroll', updateTabsBar, { passive: true });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function () {
+      moveTabGlider();
+    });
+  }
+  window.requestAnimationFrame(function () {
+    moveTabGlider();
+    updateTabsBar();
+    if (tabsContainer && tabsContainer.classList) tabsContainer.classList.add('tabs--ready');
+  });
 
   // A hash typed into the address bar or followed from a link switches tabs too.
   window.addEventListener('hashchange', function () {

@@ -10,6 +10,17 @@ limit. Every activity also carries a **View in GitHub** button that opens the
 public Lilt page, and instrumental text always stays on its own line rather than
 joining a lyric.
 
+Version **2.1.0** is a visual polish pass over the desktop app, with no logic
+changes. The window now asks Windows DWM for a dark title bar tinted to match
+the dashboard instead of the default white one. The tab bar has icons and a
+gradient pill that slides smoothly between tabs, and stays pinned to the top
+with a glass background while a page scrolls. Customize gains a **Good to
+know** card under Connections and keeps that left column in view beside the
+long Preferences form. Panels, cards, inputs and buttons were tightened;
+the seven-day chart uses slim rounded gradient bars; the scrollbars and text
+selection are dark-themed; the sticky tab bar, hover states and tab transitions
+are smoother.
+
 Version **2.0.0** turns Lilt into a native Windows desktop app. The download is
 still one `Lilt.exe`, but double-clicking it now opens a **Lilt window and tray
 icon** instead of a command prompt: the dashboard, Connections, Preferences,
@@ -151,10 +162,10 @@ manual: run the built app while the Spotify desktop app plays and watch
    step; both `--skip-icon` and a failed browser render reuse an existing
    `build/icon.ico` when there is one.
 3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v2.0.0`.
+   source repo, e.g. `git tag v2.1.0`.
 4. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v2.0.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
+   release `v2.1.0` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
    `dist/LICENSE.txt` and `dist/THIRD-PARTY-NOTICES.txt`.
 
 The packaged `dist/Lilt.exe` is a small C# desktop host with an embedded Node 24
@@ -230,13 +241,19 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
   by stopping the backend first, and appends small diagnostics to `host.log`.
 - `BrowserWindow.cs` is the actual window: WebView2 docked in a dark form with
   the Lilt icon and title, sized to 1180x860 (clamped to the work area), using
-  `%LOCALAPPDATA%\Lilt\WebView2` as the WebView2 user-data folder. Closing the
+  `%LOCALAPPDATA%\Lilt\WebView2` as the WebView2 user-data folder. On handle
+  creation it calls `DwmSetWindowAttribute` for immersive dark mode (20, falling
+  back to 19) and, on Windows 11, dark caption/text/border colours (35/36/34)
+  matched to the dashboard, so the native title bar blends in. Closing the
   window (`CloseReason.UserClosing`) cancels, hides and shows a one-time tray
   balloon; only an explicit quit or Windows shutdown closes it. Links that ask
   for a new window or leave the local origin are cancelled and opened in the
   default browser. If the WebView2 Runtime is missing or initialization fails,
   `LiltApplication` falls back to opening the dashboard in the default browser
-  (the tray keeps working) and explains how to install the runtime.
+  (the tray keeps working) and explains how to install the runtime. For local
+  testing only, `LILT_INSTANCE_SUFFIX` adds a suffix to the single-instance
+  mutex/events and uses a separate `WebView2-<suffix>` profile, so a test build
+  can run beside an installed Lilt.
 - `HostSupport.cs` holds the tiny HTTP client, port chooser, registry startup
   helper, `host.log` writer and `BackendService`.
 
@@ -557,7 +574,7 @@ extracts the files again. User data stays in `%APPDATA%\Lilt` (or
 | `src/open.ts` | Best-effort browser opener. |
 | `src/errors.ts` | `UserError` for messages safe to show in the dashboard. |
 | `src/version.ts` | `APP_VERSION` (`__APP_VERSION__` at bundle time, `dev` in tests). |
-| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: tab bar (Now playing, Customize, Statistics, Logs) with hash + keyboard navigation; Now playing card with seek slider; Customize tab with Connections and Preferences (separate activity card layout and member-list status text pickers with a live preview of all six combinations); Statistics tab (recording switch, tiles, top artists/songs, 7-day bars, recent history); Logs tab with the Diagnostics card (checks, recent log) and a separate Local data card (paths, reset buttons). |
+| `src/ui/dashboard.*` | Dashboard HTML/CSS/JS: sticky glass tab bar (Now playing, Customize, Statistics, Logs) with icons, a JS-positioned sliding gradient pill, hash + keyboard navigation; Now playing card with seek slider; Customize tab with a sticky Connections + Good to know column beside Preferences (separate activity card layout and member-list status text pickers with a live preview of all six combinations); Statistics tab (recording switch, tiles, top artists/songs, 7-day bars, recent history); Logs tab with the Diagnostics card (checks, recent log) and a separate Local data card (paths, reset buttons); themed scrollbars, hover states and reduced-motion support. |
 | `assets/icon.svg` | App icon / logo source. |
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |
