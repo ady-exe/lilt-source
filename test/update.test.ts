@@ -1,15 +1,30 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { compareVersions, isNewerVersion, UpdateService } from '../src/update.ts';
+import { compareVersions, isNewerVersion, UpdateService, verifyUpdateSignature } from '../src/update.ts';
+import { UPDATE_SIGNING_KEY_ID, UPDATE_SIGNING_PUBLIC_KEY } from '../src/updateSigningKey.ts';
 import { makeTempDir } from './helpers.ts';
 
 const EXE_BYTES = Buffer.alloc(1_000_123, 7);
+const TEST_KEYS = generateKeyPairSync('ed25519');
+const TEST_PUBLIC_PEM = TEST_KEYS.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const TEST_KEY_ID = 'test-release-key';
 
 function digest(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function signedManifest(sumsText: string, corrupt = false): string {
+  const payload = Buffer.from(corrupt ? `${sumsText}tampered` : sumsText, 'utf8');
+  return JSON.stringify({
+    version: 1,
+    algorithm: 'ed25519',
+    keyId: TEST_KEY_ID,
+    file: 'SHA256SUMS.txt',
+    signature: sign(null, payload, TEST_KEYS.privateKey).toString('base64'),
+  });
 }
 
 function releasePayload(version: string, exeBytes: Buffer = EXE_BYTES, hash = digest(exeBytes)) {
@@ -24,6 +39,7 @@ function releasePayload(version: string, exeBytes: Buffer = EXE_BYTES, hash = di
     assets: [
       { name: 'Lilt.exe', browser_download_url: 'https://downloads.test/Lilt.exe', size: exeBytes.length },
       { name: 'SHA256SUMS.txt', browser_download_url: 'https://downloads.test/SHA256SUMS.txt', size: 75 },
+      { name: 'SHA256SUMS.txt.sig', browser_download_url: 'https://downloads.test/SHA256SUMS.txt.sig', size: 260 },
     ],
     _hash: hash,
   };
@@ -33,7 +49,7 @@ function makeService(
   tmpDir: string,
   version: string,
   release: Record<string, unknown> | null,
-  options: { exeBytes?: Buffer; overrideHash?: string } = {},
+  options: { exeBytes?: Buffer; overrideHash?: string; badSignature?: boolean } = {},
 ) {
   const exeBytes = options.exeBytes ?? EXE_BYTES;
   const calls: string[] = [];
@@ -48,6 +64,10 @@ function makeService(
       const hash = options.overrideHash ?? digest(exeBytes);
       return new Response(`${hash}  Lilt.exe\n`, { status: 200 });
     }
+    if (url === 'https://downloads.test/SHA256SUMS.txt.sig') {
+      const hash = options.overrideHash ?? digest(exeBytes);
+      return new Response(signedManifest(`${hash}  Lilt.exe\n`, options.badSignature), { status: 200 });
+    }
     if (url === 'https://downloads.test/Lilt.exe') {
       return new Response(exeBytes, { status: 200, headers: { 'Content-Length': String(exeBytes.length) } });
     }
@@ -61,9 +81,31 @@ function makeService(
     startupDelayMs: 100_000,
     intervalMs: 100_000,
     autoCheck: () => false,
+    publicKeyPem: TEST_PUBLIC_PEM,
+    signingKeyId: TEST_KEY_ID,
   });
   return { service, calls };
 }
+
+test('the embedded update signing key is Ed25519 and its id matches the public key', () => {
+  const key = createPublicKey(UPDATE_SIGNING_PUBLIC_KEY);
+  assert.equal(key.asymmetricKeyType, 'ed25519');
+  const der = key.export({ type: 'spki', format: 'der' });
+  assert.equal(createHash('sha256').update(der).digest('hex').slice(0, 16), UPDATE_SIGNING_KEY_ID);
+});
+
+test('verifyUpdateSignature requires the exact checksum bytes, key id and manifest shape', () => {
+  const sums = `${digest(EXE_BYTES)}  Lilt.exe\n`;
+  const good = signedManifest(sums);
+  assert.equal(verifyUpdateSignature(sums, good, TEST_PUBLIC_PEM, TEST_KEY_ID), true);
+  assert.equal(verifyUpdateSignature(`${sums}x`, good, TEST_PUBLIC_PEM, TEST_KEY_ID), false);
+  assert.equal(verifyUpdateSignature(sums, good, TEST_PUBLIC_PEM, 'another-key'), false);
+  const parsed = JSON.parse(good) as Record<string, unknown>;
+  assert.equal(verifyUpdateSignature(sums, JSON.stringify({ ...parsed, file: 'other.txt' }), TEST_PUBLIC_PEM, TEST_KEY_ID), false);
+  assert.equal(verifyUpdateSignature(sums, JSON.stringify({ ...parsed, algorithm: 'rsa' }), TEST_PUBLIC_PEM, TEST_KEY_ID), false);
+  assert.equal(verifyUpdateSignature(sums, JSON.stringify({ ...parsed, signature: 'not-base64' }), TEST_PUBLIC_PEM, TEST_KEY_ID), false);
+  assert.equal(verifyUpdateSignature(sums, 'not json', TEST_PUBLIC_PEM, TEST_KEY_ID), false);
+});
 
 test('version comparison understands v-prefixes and each numeric part', () => {
   assert.equal(compareVersions('2.2.0', '2.2.0'), 0);
@@ -128,6 +170,7 @@ test('UpdateService downloads, verifies and prepares an update; user data is unt
   assert.match(readyPlan.file, /Lilt-2\.3\.0\.exe$/);
   assert.equal(service.getHostState().installRequested, true);
   assert.equal(calls.includes('https://downloads.test/SHA256SUMS.txt'), true);
+  assert.equal(calls.includes('https://downloads.test/SHA256SUMS.txt.sig'), true);
 
   // A second install request while installing is harmless.
   assert.equal(service.requestInstall().status, 'installing');
@@ -154,6 +197,24 @@ test('UpdateService refuses a download with the wrong checksum and leaves no fil
   assert.equal(existsSync(join(tmp.dir, 'updates', 'Lilt-2.3.0.exe')), false);
   assert.equal(existsSync(join(tmp.dir, 'updates', 'Lilt-2.3.0.exe.part')), false);
   await assert.rejects(Promise.resolve().then(() => service.requestInstall()), /Download the update first/);
+});
+
+test('UpdateService refuses an unsigned or tampered update manifest and leaves no file behind', async (t: TestContext) => {
+  const tmp = makeTempDir('update-bad-signature');
+  t.after(tmp.cleanup);
+
+  const badSignature = makeService(tmp.dir, '2.2.0', releasePayload('2.3.0'), { badSignature: true });
+  assert.equal((await badSignature.service.check(true)).status, 'available');
+  await assert.rejects(badSignature.service.download(), /could not be verified as coming from Lilt/);
+  assert.equal(existsSync(join(tmp.dir, 'updates', 'Lilt-2.3.0.exe')), false);
+  assert.equal(existsSync(join(tmp.dir, 'updates', 'Lilt-2.3.0.exe.part')), false);
+
+  const unsignedPayload = releasePayload('2.3.0');
+  unsignedPayload.assets = unsignedPayload.assets.filter((asset) => asset.name !== 'SHA256SUMS.txt.sig');
+  const unsigned = makeService(tmp.dir, '2.2.0', unsignedPayload);
+  const state = await unsigned.service.check(true);
+  assert.equal(state.status, 'error');
+  assert.match(state.error ?? '', /no signed update manifest/);
 });
 
 test('UpdateService explains network, rate-limit and missing-download problems', async (t: TestContext) => {

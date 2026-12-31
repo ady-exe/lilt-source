@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -81,6 +81,17 @@ function fakeStartup(initial: StartupStatus) {
 
 function makeUpdateService(tmpDir: string, exeBytes: Buffer) {
   const hash = createHash('sha256').update(exeBytes).digest('hex');
+  const keys = generateKeyPairSync('ed25519');
+  const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const keyId = 'app-test-key';
+  const sums = `${hash}  Lilt.exe\n`;
+  const signature = JSON.stringify({
+    version: 1,
+    algorithm: 'ed25519',
+    keyId,
+    file: 'SHA256SUMS.txt',
+    signature: sign(null, Buffer.from(sums, 'utf8'), keys.privateKey).toString('base64'),
+  });
   const release = {
     tag_name: 'v2.3.0',
     name: 'Lilt 2.3.0',
@@ -90,12 +101,14 @@ function makeUpdateService(tmpDir: string, exeBytes: Buffer) {
     assets: [
       { name: 'Lilt.exe', browser_download_url: 'https://downloads.test/Lilt.exe', size: exeBytes.length },
       { name: 'SHA256SUMS.txt', browser_download_url: 'https://downloads.test/SHA256SUMS.txt', size: 75 },
+      { name: 'SHA256SUMS.txt.sig', browser_download_url: 'https://downloads.test/SHA256SUMS.txt.sig', size: 260 },
     ],
   };
   const fetchImpl = (async (input: string | URL | Request) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url === 'https://api.test/latest') return new Response(JSON.stringify(release), { status: 200 });
-    if (url === 'https://downloads.test/SHA256SUMS.txt') return new Response(`${hash}  Lilt.exe\n`, { status: 200 });
+    if (url === 'https://downloads.test/SHA256SUMS.txt') return new Response(sums, { status: 200 });
+    if (url === 'https://downloads.test/SHA256SUMS.txt.sig') return new Response(signature, { status: 200 });
     if (url === 'https://downloads.test/Lilt.exe') return new Response(exeBytes, { status: 200 });
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
@@ -105,6 +118,8 @@ function makeUpdateService(tmpDir: string, exeBytes: Buffer) {
     fetchImpl,
     apiUrl: 'https://api.test/latest',
     autoCheck: () => false,
+    publicKeyPem,
+    signingKeyId: keyId,
   });
 }
 

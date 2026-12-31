@@ -298,17 +298,15 @@ namespace LiltDesktop
     {
         private const int ArtSize = 192;
         private const int MaxEntries = 8;
-        private const int MaxFailedEntries = 64;
-        private const int MaxRedirects = 3;
-        private const int MaxArtworkBytes = 6 * 1024 * 1024;
-        private const int MaxArtworkDimension = 4096;
-        private const long MaxArtworkPixels = 16 * 1000 * 1000;
         private readonly Control dispatcher;
         private readonly object gate = new object();
         private readonly Dictionary<string, Bitmap> cache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
+        private readonly LinkedList<string> lru = new LinkedList<string>();
         private readonly Dictionary<string, List<Action<Bitmap>>> waiting = new Dictionary<string, List<Action<Bitmap>>>(StringComparer.Ordinal);
-        private readonly HashSet<string> failed = new HashSet<string>(StringComparer.Ordinal);
-        private readonly Queue<string> failedOrder = new Queue<string>();
+        private readonly ArtworkFailureCache failed = new ArtworkFailureCache(
+            ArtworkPolicy.MaxFailedEntries,
+            ArtworkPolicy.FailedUrlTtl,
+            delegate { return DateTime.UtcNow.Ticks; });
         private bool disposed;
 
         public ArtworkLoader(Control dispatcher)
@@ -329,6 +327,8 @@ namespace LiltDesktop
             {
                 Bitmap bitmap;
                 if (!cache.TryGetValue(url, out bitmap)) return null;
+                lru.Remove(url);
+                lru.AddFirst(url);
                 return CopyBitmap(bitmap);
             }
         }
@@ -341,7 +341,7 @@ namespace LiltDesktop
         public void Request(string url, Action<Bitmap> callback)
         {
             if (callback == null || disposed) return;
-            if (string.IsNullOrEmpty(url) || url.Length > 2048 || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            if (!ArtworkPolicy.IsAllowedUrl(url))
             {
                 DeliverNull(callback);
                 return;
@@ -430,15 +430,16 @@ namespace LiltDesktop
             try
             {
                 byte[] bytes = DownloadBytes(url);
+                int headerWidth;
+                int headerHeight;
+                if (ArtworkPolicy.TryReadDimensions(bytes, out headerWidth, out headerHeight))
+                {
+                    ArtworkPolicy.EnsureDimensions(headerWidth, headerHeight);
+                }
                 using (MemoryStream memory = new MemoryStream(bytes))
                 using (Image source = Image.FromStream(memory, false, true))
                 {
-                    if (source.Width <= 0 || source.Height <= 0
-                        || source.Width > MaxArtworkDimension || source.Height > MaxArtworkDimension
-                        || (long)source.Width * source.Height > MaxArtworkPixels)
-                    {
-                        throw new InvalidOperationException("Cover art dimensions are too large.");
-                    }
+                    ArtworkPolicy.EnsureDimensions(source.Width, source.Height);
                     scaled = ScaleCover(source);
                 }
             }
@@ -458,25 +459,29 @@ namespace LiltDesktop
                 }
                 if (scaled == null)
                 {
-                    RememberFailure(url);
+                    failed.Remember(url);
                 }
                 else
                 {
-                    if (!cache.ContainsKey(url) && cache.Count >= MaxEntries)
+                    if (!cache.ContainsKey(url))
                     {
-                        string oldest = null;
-                        foreach (string key in cache.Keys) { oldest = key; break; }
-                        if (oldest != null)
+                        while (cache.Count >= MaxEntries && lru.Last != null)
                         {
-                            Bitmap evicted = cache[oldest];
-                            cache.Remove(oldest);
-                            if (evicted != null)
+                            string oldest = lru.Last.Value;
+                            lru.RemoveLast();
+                            Bitmap evicted;
+                            if (cache.TryGetValue(oldest, out evicted))
                             {
-                                try { evicted.Dispose(); } catch { }
+                                cache.Remove(oldest);
+                                if (evicted != null)
+                                {
+                                    try { evicted.Dispose(); } catch { }
+                                }
                             }
                         }
+                        lru.AddFirst(url);
+                        cache[url] = scaled;
                     }
-                    cache[url] = scaled;
                 }
                 waiting.TryGetValue(url, out callbacks);
                 waiting.Remove(url);
@@ -491,21 +496,10 @@ namespace LiltDesktop
             }
         }
 
-        private void RememberFailure(string url)
-        {
-            if (!failed.Add(url)) return;
-            failedOrder.Enqueue(url);
-            while (failed.Count > MaxFailedEntries && failedOrder.Count > 0)
-            {
-                string oldest = failedOrder.Dequeue();
-                failed.Remove(oldest);
-            }
-        }
-
         private static byte[] DownloadBytes(string url)
         {
             string current = url;
-            for (int hop = 0; hop <= MaxRedirects; hop++)
+            for (int hop = 0; hop <= ArtworkPolicy.MaxRedirects; hop++)
             {
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(current);
                 request.Method = "GET";
@@ -521,20 +515,12 @@ namespace LiltDesktop
                     int status = (int)response.StatusCode;
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
                     {
-                        string location = response.Headers["Location"];
-                        if (string.IsNullOrEmpty(location)) throw new InvalidOperationException("Cover art redirect has no destination.");
-                        Uri next;
-                        if (!Uri.TryCreate(new Uri(current), location, out next)
-                            || !string.Equals(next.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-                        {
-                            throw new InvalidOperationException("Cover art redirect must stay on HTTPS.");
-                        }
-                        if (hop == MaxRedirects) throw new InvalidOperationException("Too many cover art redirects.");
-                        current = next.AbsoluteUri;
+                        if (hop == ArtworkPolicy.MaxRedirects) throw new InvalidOperationException("Too many cover art redirects.");
+                        current = ArtworkPolicy.ResolveRedirect(current, response.Headers["Location"]);
                         continue;
                     }
                     if (status < 200 || status >= 300) throw new InvalidOperationException("Cover art request failed.");
-                    if (response.ContentLength > MaxArtworkBytes) throw new InvalidOperationException("Cover art is too large.");
+                    if (response.ContentLength > ArtworkPolicy.MaxArtworkBytes) throw new InvalidOperationException("Cover art is too large.");
                     using (Stream stream = response.GetResponseStream())
                     using (MemoryStream memory = new MemoryStream())
                     {
@@ -544,7 +530,7 @@ namespace LiltDesktop
                         while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
                         {
                             total += read;
-                            if (total > MaxArtworkBytes) throw new InvalidOperationException("Cover art is too large.");
+                            if (total > ArtworkPolicy.MaxArtworkBytes) throw new InvalidOperationException("Cover art is too large.");
                             memory.Write(buffer, 0, read);
                         }
                         return memory.ToArray();
@@ -598,9 +584,9 @@ namespace LiltDesktop
                     try { bitmap.Dispose(); } catch { }
                 }
                 cache.Clear();
+                lru.Clear();
                 waiting.Clear();
                 failed.Clear();
-                failedOrder.Clear();
             }
         }
     }
@@ -615,6 +601,7 @@ namespace LiltDesktop
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+        private const int WmDpiChanged = 0x02E0;
         private const float LogicalWidth = 384f;
         private const float LogicalHeight = 140f;
         private const float LogicalRadius = 22f;
@@ -723,6 +710,31 @@ namespace LiltDesktop
                 }
             }
             catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmDpiChanged)
+            {
+                int dpi = (int)(((long)m.WParam >> 16) & 0xFFFF);
+                base.WndProc(ref m);
+                scale = Math.Max(1f, (dpi > 0 ? dpi : 96) / 96f);
+                ClientSize = new Size((int)Math.Round(LogicalWidth * scale), (int)Math.Round(LogicalHeight * scale));
+                if (useRegion) ApplyRegion();
+                else ClearRegion();
+                if (Visible) ClampToWorkingArea();
+                Invalidate();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        private void ClampToWorkingArea()
+        {
+            Rectangle bounds = Screen.FromControl(this).WorkingArea;
+            int x = Math.Max(bounds.Left, Math.Min(Location.X, bounds.Right - Width));
+            int y = Math.Max(bounds.Top, Math.Min(Location.Y, bounds.Bottom - Height));
+            Location = new Point(x, y);
         }
 
         protected override void OnResize(EventArgs e)
@@ -1134,6 +1146,7 @@ namespace LiltDesktop
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+        private const int WmDpiChanged = 0x02E0;
         private const float LogicalWidth = 368f;
         private const float LogicalHeight = 96f;
         private const float LogicalRadius = 18f;
@@ -1233,6 +1246,23 @@ namespace LiltDesktop
                 }
             }
             catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmDpiChanged)
+            {
+                int dpi = (int)(((long)m.WParam >> 16) & 0xFFFF);
+                base.WndProc(ref m);
+                scale = Math.Max(1f, (dpi > 0 ? dpi : 96) / 96f);
+                ClientSize = new Size((int)Math.Round(LogicalWidth * scale), (int)Math.Round(LogicalHeight * scale));
+                if (useRegion) ApplyRegion();
+                else ClearRegion();
+                if (Visible) PositionToast();
+                Invalidate();
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         protected override void OnResize(EventArgs e)

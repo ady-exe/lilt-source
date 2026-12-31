@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { UserError } from './errors.ts';
 import type { Log } from './log.ts';
+import { UPDATE_SIGNING_KEY_ID, UPDATE_SIGNING_PUBLIC_KEY } from './updateSigningKey.ts';
 
 export const UPDATE_REPO = 'ady-exe/lilt';
 export const UPDATE_API_URL = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
@@ -68,6 +69,7 @@ interface ReleaseInfo {
   publishedAt: string;
   exeUrl: string;
   checksumUrl: string;
+  signatureUrl: string;
   exeSize: number | null;
 }
 
@@ -81,6 +83,10 @@ export interface UpdateServiceOptions {
   apiUrl?: string;
   startupDelayMs?: number;
   intervalMs?: number;
+  /** Override the embedded release-signing public key (for tests). */
+  publicKeyPem?: string;
+  /** Override the embedded release-signing key id (for tests). */
+  signingKeyId?: string;
 }
 
 function parseVersion(value: string): [number, number, number] | null {
@@ -122,6 +128,30 @@ function parseChecksum(body: string): string | null {
   return null;
 }
 
+/**
+ * Verifies a SHA256SUMS.txt.sig manifest with the embedded Ed25519 release key.
+ * The signature covers the exact bytes of SHA256SUMS.txt, so a changed checksum
+ * or a signature made by any other key is rejected.
+ */
+export function verifyUpdateSignature(
+  checksumText: string,
+  signatureText: string,
+  publicKeyPem: string = UPDATE_SIGNING_PUBLIC_KEY,
+  expectedKeyId: string = UPDATE_SIGNING_KEY_ID,
+): boolean {
+  try {
+    const parsed = JSON.parse(signatureText) as unknown;
+    if (!isRecord(parsed)) return false;
+    if (parsed.version !== 1 || parsed.algorithm !== 'ed25519' || parsed.file !== 'SHA256SUMS.txt') return false;
+    if (parsed.keyId !== expectedKeyId || typeof parsed.signature !== 'string') return false;
+    const signature = Buffer.from(parsed.signature, 'base64');
+    if (signature.length !== 64) return false;
+    return verify(null, Buffer.from(checksumText, 'utf8'), createPublicKey(publicKeyPem), signature);
+  } catch {
+    return false;
+  }
+}
+
 function parseRelease(raw: unknown): ReleaseInfo | null {
   if (!isRecord(raw)) return null;
   const tag = text(raw.tag_name).trim();
@@ -139,6 +169,7 @@ function parseRelease(raw: unknown): ReleaseInfo | null {
   }
   const exe = assets.find((asset) => asset.name === 'Lilt.exe');
   const checksum = assets.find((asset) => asset.name === 'SHA256SUMS.txt');
+  const signature = assets.find((asset) => asset.name === 'SHA256SUMS.txt.sig');
   if (!exe || !checksum) return null;
   return {
     version,
@@ -148,6 +179,7 @@ function parseRelease(raw: unknown): ReleaseInfo | null {
     publishedAt: text(raw.published_at),
     exeUrl: exe.browser_download_url,
     checksumUrl: checksum.browser_download_url,
+    signatureUrl: signature ? signature.browser_download_url : '',
     exeSize: exe.size ?? null,
   };
 }
@@ -170,6 +202,8 @@ export class UpdateService {
   private readonly apiUrl: string;
   private readonly startupDelayMs: number;
   private readonly intervalMs: number;
+  private readonly publicKeyPem: string;
+  private readonly signingKeyId: string;
 
   private stopped = true;
   private startupTimer: NodeJS.Timeout | null = null;
@@ -194,6 +228,8 @@ export class UpdateService {
     this.apiUrl = options.apiUrl ?? UPDATE_API_URL;
     this.startupDelayMs = options.startupDelayMs ?? UPDATE_STARTUP_DELAY_MS;
     this.intervalMs = options.intervalMs ?? UPDATE_CHECK_INTERVAL_MS;
+    this.publicKeyPem = options.publicKeyPem ?? UPDATE_SIGNING_PUBLIC_KEY;
+    this.signingKeyId = options.signingKeyId ?? UPDATE_SIGNING_KEY_ID;
     this.state = this.emptyState();
   }
 
@@ -361,6 +397,9 @@ export class UpdateService {
         this.state.error = null;
         return;
       }
+      if (!release.signatureUrl) {
+        throw new UpdateError('The latest Lilt release has no signed update manifest.');
+      }
 
       this.latest = release;
       this.state.status = 'available';
@@ -434,7 +473,23 @@ export class UpdateService {
         await sumsResponse.body?.cancel().catch(() => {});
         throw new UpdateError('The update checksum could not be downloaded. Try again in a moment.');
       }
-      const expected = parseChecksum(await sumsResponse.text());
+      const sumsText = await sumsResponse.text();
+      if (!release.signatureUrl) {
+        throw new UpdateError('The latest Lilt release has no signed update manifest.');
+      }
+      const signatureResponse = await this.fetchImpl(release.signatureUrl, {
+        headers: { 'User-Agent': 'Lilt-Update-Checker' },
+        signal: AbortSignal.timeout(UPDATE_TIMEOUT_MS),
+      });
+      if (!signatureResponse.ok) {
+        await signatureResponse.body?.cancel().catch(() => {});
+        throw new UpdateError('The update signature file could not be downloaded. Try again in a moment.');
+      }
+      const signatureText = await signatureResponse.text();
+      if (!verifyUpdateSignature(sumsText, signatureText, this.publicKeyPem, this.signingKeyId)) {
+        throw new UpdateError('The update could not be verified as coming from Lilt. Nothing was changed; please try again.');
+      }
+      const expected = parseChecksum(sumsText);
       if (!expected) throw new UpdateError('The update checksum file was not in the expected format.');
 
       const response = await this.fetchImpl(release.exeUrl, {

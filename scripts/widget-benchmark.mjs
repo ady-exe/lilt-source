@@ -3,10 +3,12 @@
 // soak and real track changes. It reports process-tree memory, CPU, handles
 // and GDI/USER object counts so leaks show up before a long soak.
 //
-// Usage: node scripts/widget-benchmark.mjs [--cycles 10] [--soak-seconds 30] [--track-changes 4]
+// Usage: node scripts/widget-benchmark.mjs [--cycles 10] [--soak-seconds 30] [--track-changes 4] [--isolated-desktop]
 // Needs dist/Lilt.exe, Windows and Spotify desktop playing for the track-change
 // part. Everything runs in an isolated temp folder/port; a running Lilt is
-// never touched. Writes build/widget-benchmark.json.
+// never touched. --isolated-desktop runs the windows on a separate Windows
+// desktop so a long unattended soak does not pop up on the active desktop.
+// Writes build/widget-benchmark.json.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,8 +32,10 @@ function numberArg(name, fallback) {
 const cycles = Math.max(1, numberArg('--cycles', 10));
 const soakSeconds = numberArg('--soak-seconds', 30);
 const trackChanges = numberArg('--track-changes', 4);
+const isolatedDesktop = process.argv.includes('--isolated-desktop');
 const port = Number(process.env.LILT_WIDGETS_PORT || 44031);
 const suffix = process.env.LILT_WIDGETS_SUFFIX || 'widgets';
+const desktopName = `LiltWidgets-${suffix.replace(/[^0-9A-Za-z_-]/g, '')}`.slice(0, 40);
 const base = join(tmpdir(), `lilt-widgets-${suffix}`);
 const target = join(base, 'app', 'Lilt.exe');
 const env = {
@@ -187,26 +191,71 @@ const results = {
   cycles,
   soakSeconds,
   trackChanges,
+  isolatedDesktop,
   samples: {},
   checks: {},
   notes: [],
 };
-const host = spawn(target, ['--tray'], { env, stdio: 'ignore' });
-host.on('error', (error) => {
-  results.error = `Could not start Lilt: ${error.message}`;
-});
+let host = null;
+let hostPid = null;
 
 try {
+  if (isolatedDesktop) {
+    const csc = join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+    const launcher = resolve(root, 'build', 'launch-on-desktop.exe');
+    mkdirSync(dirname(launcher), { recursive: true });
+    const compile = spawnSync(
+      csc,
+      ['/nologo', '/optimize+', '/target:exe', `/out:${launcher}`, resolve(root, 'scripts', 'launch-on-desktop.cs')],
+      { encoding: 'utf8' },
+    );
+    if (compile.status !== 0) {
+      throw new Error(`Could not build the isolated-desktop launcher:\n${compile.stdout}\n${compile.stderr}`);
+    }
+    host = spawn(launcher, [desktopName, target, '--tray'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    host.stderr.setEncoding('utf8');
+    host.stdout.setEncoding('utf8');
+    hostPid = await new Promise((resolvePid, rejectPid) => {
+      let stderr = '';
+      let buffer = '';
+      const timer = setTimeout(() => rejectPid(new Error('Timed out waiting for the isolated-desktop host.')), 15_000);
+      host.stderr.on('data', (chunk) => { stderr += chunk; });
+      host.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        if (!buffer.includes('\n')) return;
+        clearTimeout(timer);
+        const pid = Number(buffer.split(/\r?\n/)[0].trim());
+        if (Number.isInteger(pid) && pid > 0) resolvePid(pid);
+        else rejectPid(new Error(`The isolated-desktop launcher did not report a PID: ${stderr}`));
+      });
+      host.on('error', (error) => {
+        clearTimeout(timer);
+        rejectPid(error);
+      });
+      host.on('exit', (code) => {
+        clearTimeout(timer);
+        rejectPid(new Error(`The isolated-desktop launcher exited early (${code}): ${stderr}`));
+      });
+    });
+    host.stdout.destroy();
+  } else {
+    host = spawn(target, ['--tray'], { env, stdio: 'ignore' });
+    hostPid = host.pid;
+    host.on('error', (error) => {
+      results.error = `Could not start Lilt: ${error.message}`;
+    });
+  }
+
   const health = await waitHealth();
   results.version = health.version;
   await sleep(2000);
-  results.samples.before = sample(host.pid);
+  results.samples.before = sample(hostPid);
 
   // 1. Mini-player visible soak.
   await postConfig({ miniPlayer: true, notifyTrackChange: false, accent: 'coral' });
   await waitForLog(/Mini-player opened\./g, 1);
   await sleep(600);
-  const soakStart = sample(host.pid);
+  const soakStart = sample(hostPid);
   results.samples.miniPlayerStart = soakStart;
   let lastSoak = soakStart;
   const soakSamples = [];
@@ -217,7 +266,7 @@ try {
       const chunk = Math.min(step, remaining);
       await sleep(chunk * 1000);
       remaining -= chunk;
-      lastSoak = sample(host.pid);
+      lastSoak = sample(hostPid);
       soakSamples.push(lastSoak);
     }
   }
@@ -233,7 +282,7 @@ try {
     await waitForLog(/Mini-player opened\./g, i + 2);
   }
   await sleep(300);
-  results.samples.afterCycles = sample(host.pid);
+  results.samples.afterCycles = sample(hostPid);
 
   // 3. Track changes exercise artwork lookup, cache churn and notifications.
   const state = await api('/api/state');
@@ -258,19 +307,19 @@ try {
       await sleep(1900);
       const hostState = await api('/api/host');
       if (hostState.artworkUrl) artworkUrls.add(hostState.artworkUrl);
-      trackSamples.push(sample(host.pid));
+      trackSamples.push(sample(hostPid));
     }
     results.samples.trackChanges = trackSamples;
   } else if (!playing) {
     results.notes.push('Spotify was not playing, so track-change checks were skipped.');
   }
-  results.samples.afterTracks = sample(host.pid);
+  results.samples.afterTracks = sample(hostPid);
   results.trackArtworkUrls = [...artworkUrls];
 
   await postConfig({ notifyTrackChange: false, miniPlayer: false, accent: 'coral' });
   await waitForLog(/Mini-player hidden\./g, cycles + 1);
   await sleep(500);
-  results.samples.after = sample(host.pid);
+  results.samples.after = sample(hostPid);
 
   const log = readHostLog();
   results.hostLog = {
@@ -285,10 +334,23 @@ try {
     .slice(-80);
 
   const hostStart = results.samples.before.host || {};
+  const hostWarm = results.samples.miniPlayerStart.host || {};
   const hostEnd = results.samples.after.host || {};
+  const hostPws = (host) => Number(host?.privateWorkingSetMb ?? host?.privateMb ?? 0);
   const hostGdiGrowth = (hostEnd.gdi || 0) - (hostStart.gdi || 0);
   const hostHandleGrowth = (hostEnd.handles || 0) - (hostStart.handles || 0);
-  const hostPrivateGrowth = round((hostEnd.privateWs ?? hostEnd.private ?? 0) - (hostStart.privateWs ?? hostStart.private ?? 0));
+  const hostPrivateGrowth = round(hostPws(hostEnd) - hostPws(hostStart));
+  // Steady-state growth starts once the widgets and their GDI resources exist,
+  // so one-time initialisation is reported separately from leaks.
+  const steadyGdiGrowth = (hostEnd.gdi || 0) - (hostWarm.gdi || 0);
+  const steadyHandleGrowth = (hostEnd.handles || 0) - (hostWarm.handles || 0);
+  const steadyPrivateGrowth = round(hostPws(hostEnd) - hostPws(hostWarm));
+  const soakPrivateGrowth = round(
+    results.samples.miniPlayerSoakEnd.totals.privateWorkingSetMb - results.samples.miniPlayerStart.totals.privateWorkingSetMb,
+  );
+  const finalPrivateGrowth = round(
+    results.samples.after.totals.privateWorkingSetMb - results.samples.miniPlayerStart.totals.privateWorkingSetMb,
+  );
   const sampleList = [
     results.samples.before,
     results.samples.miniPlayerStart,
@@ -306,11 +368,22 @@ try {
     results.notes.push('A WebView2 dashboard process was visible during the run, so total memory includes the open window; host-only numbers remain valid.');
   }
   results.interference = { externalMiniCloses: results.hostLog.miniClosedFromWindow, dashboardOpened: sawDashboard };
-  results.deltas = { hostGdiGrowth, hostHandleGrowth, hostPrivateGrowthMb: hostPrivateGrowth };
+  results.deltas = {
+    hostGdiGrowth,
+    hostHandleGrowth,
+    hostPrivateGrowthMb: hostPrivateGrowth,
+    steadyGdiGrowth,
+    steadyHandleGrowth,
+    steadyPrivateGrowthMb: steadyPrivateGrowth,
+    soakPrivateGrowthMb: soakPrivateGrowth,
+    finalPrivateGrowthMb: finalPrivateGrowth,
+  };
   results.checks = {
-    gdiStable: hostGdiGrowth <= 60,
-    handlesStable: hostHandleGrowth <= 250,
-    hostPrivateStable: hostPrivateGrowth <= 15,
+    gdiStable: steadyGdiGrowth <= 20,
+    handlesStable: steadyHandleGrowth <= 120,
+    hostPrivateStable: steadyPrivateGrowth <= 10,
+    soakMemoryBounded: soakPrivateGrowth <= 25,
+    totalPrivateBounded: finalPrivateGrowth <= 35,
     miniPlayerOpened: results.hostLog.miniOpened >= cycles + 1,
     miniPlayerHidden: results.hostLog.miniHidden >= cycles,
     notificationsVisible: !playing || results.hostLog.notifications >= Math.min(trackChanges, 1),
@@ -323,7 +396,7 @@ try {
   console.log(`  mini-player soak: ${results.samples.miniPlayerStart.totals.privateWorkingSetMb} -> ${results.samples.miniPlayerSoakEnd.totals.privateWorkingSetMb} MB private WS (${results.samples.miniPlayerSoakEnd.host?.gdi ?? '?'} host GDI objects)`);
   console.log(`  after cycles:     ${results.samples.afterCycles.totals.privateWorkingSetMb} MB private WS, host ${results.samples.afterCycles.host?.gdi ?? '?'} GDI / ${results.samples.afterCycles.host?.handles ?? '?'} handles`);
   console.log(`  after tracks:     ${results.samples.afterTracks.totals.privateWorkingSetMb} MB private WS, artwork URLs seen: ${results.trackArtworkUrls.length}`);
-  console.log(`  final:            ${results.samples.after.totals.privateWorkingSetMb} MB private WS; host growth ${hostPrivateGrowth} MB, ${hostGdiGrowth} GDI, ${hostHandleGrowth} handles`);
+  console.log(`  final:            ${results.samples.after.totals.privateWorkingSetMb} MB private WS; process-tree growth soak ${soakPrivateGrowth} MB / final ${finalPrivateGrowth} MB; host growth total ${hostPrivateGrowth} MB / ${hostGdiGrowth} GDI / ${hostHandleGrowth} handles; steady ${steadyPrivateGrowth} MB / ${steadyGdiGrowth} GDI / ${steadyHandleGrowth} handles`);
   console.log(`  host.log:         ${results.hostLog.miniOpened} opens, ${results.hostLog.miniHidden} hides, ${results.hostLog.notifications} notifications`);
   if (results.notes.length) console.log(`  notes:            ${results.notes.join(' ')}`);
   console.log(`  checks:           ${JSON.stringify(results.checks)}`);
@@ -341,14 +414,23 @@ try {
   } catch {
     // ignore
   }
-  for (let i = 0; i < 30 && host.exitCode === null; i++) await sleep(200);
-  if (host.exitCode === null) {
-    try {
-      host.kill();
-    } catch {
-      // ignore
+  if (host) {
+    for (let i = 0; i < 30 && host.exitCode === null; i++) await sleep(200);
+    if (host.exitCode === null) {
+      if (isolatedDesktop && hostPid) {
+        try {
+          spawnSync('taskkill', ['/PID', String(hostPid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000 });
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        host.kill();
+      } catch {
+        // ignore
+      }
+      await sleep(800);
     }
-    await sleep(800);
   }
   rmSync(base, { recursive: true, force: true });
   rmSync(join(localAppData, 'Lilt', `WebView2-${suffix}`), { recursive: true, force: true });

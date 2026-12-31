@@ -15,6 +15,57 @@ can use, modify, share and redistribute it, including commercially, as long as
 the copyright and permission notice are kept. The source code lives at
 [`ady-exe/lilt-source`](https://github.com/ady-exe/lilt-source).
 
+Version **2.4.5** closes the 2.4.4 review's remaining artwork, testing and distribution-trust items:
+
+- **Check image dimensions before decoding.** `ArtworkPolicy.TryReadDimensions`
+  reads PNG, GIF, BMP and JPEG headers before `Image.FromStream`, so oversized
+  images are rejected before GDI+ decodes them; the post-decode check stays as a
+  fallback for other formats. The limits are still 4096 px per side and 16
+  million pixels.
+- **Failure expiry and a true LRU cache.** Failed artwork URLs are now kept for
+  5 minutes (at most 64) so a temporary network error no longer hides a cover for
+  the whole session. The 8-entry bitmap cache is a true LRU (cache hits refresh
+  recency) and still disposes evicted entries. Redirects remain manual and
+  HTTPS-only (maximum 3 hops).
+- **Per-monitor DPI refresh.** The mini-player and notification handle
+  `WM_DPICHANGED`, rescale their logical layout, fonts and rounded region for the
+  monitor they move to, and clamp/reposition inside the working area.
+- **Real C# tests in `npm test` and CI.** `ArtworkPolicy.cs` is now a separate,
+  testable policy file; `test/artworkPolicy.test.ts` compiles and runs
+  `test/artworkPolicyTests.cs` against it on Windows CI, covering URL/redirect
+  rules, PNG/GIF/BMP/JPEG header parsing, dimension limits, malformed headers and
+  failure-cache expiry/cap. The suite is 206 tests in 23 files.
+- **Independently signed in-app updates.** Each release now includes
+  `SHA256SUMS.txt.sig`: an Ed25519 signature over the exact bytes of
+  `SHA256SUMS.txt`. The public key and key id (`462b9d69151dd697`) are embedded
+  in `src/updateSigningKey.ts`; the private key stays outside the repository
+  (`~/.lilt/release-signing-key.pem` by default, or `LILT_RELEASE_KEY`). From
+  2.4.5 on, the updater verifies this signature before trusting the checksum and
+  rejects missing, tampered or wrong-key manifests. `npm run sign-release` signs
+  `dist/SHA256SUMS.txt`; `npm run release-keygen` creates a key for rotation.
+  `Lilt.exe` itself is still not Authenticode-signed, so SmartScreen may warn on
+  a fresh download; the signed manifest protects the in-app update path.
+- **Unattended widget soak.** `scripts/widget-benchmark.mjs` adds
+  `--isolated-desktop`, which runs the mini-player and notifications on a
+  separate Windows desktop so a long soak does not pop windows onto the active
+  desktop. It reports one-time startup growth separately from steady-state
+  GDI/handle/private-memory deltas after the widgets are warmed up. A 2.4.5 run
+  with `--cycles 20 --soak-seconds 1800 --track-changes 110` completed with 21
+  opens, 21 hides and all 110 notifications: steady host growth was **+6 GDI
+  objects, +13 handles and +9.1 MB private WS** (no external closes, no
+  dashboard opens). Total process-tree private WS went from 45.7 MB after the
+  mini-player opened to 60.8 MB after 30 minutes and 70.4 MB after the 110
+  track changes; the Node backend accounted for most of that (25.8 → 40.9 MB,
+  inside its 80 MB old-space cap), while host GDI objects (66 → 74) and handles
+  (731 → 744) stayed bounded. All widget-benchmark checks passed.
+- **Defaults and targets.** `dist/Lilt.exe` is 92.7 MB (88.4 MiB). Measured on
+  2.4.5: fresh hidden **42.7 MB private WS** and 0.692% of one core; window open
+  **109.3 MB** and 3.976% of one core; after closing **49.1 MB** and 0.795%;
+  after the 3-minute soak **50.9 MB** and **0.611%** of one core (1.109
+  CPU-seconds over 181.4 s). `LiltMedia.exe` stayed at 28.8–30.6 MB working set
+  (14.5–16.2 MB private bytes) and the Node backend at 56.1–62.9 MB working set.
+  All targets are met.
+
 Version **2.4.4** hardens the native widget artwork pipeline and adds a repeatable widget stress benchmark:
 
 - **Owned artwork bitmaps.** `ArtworkLoader` now hands each widget its own copy
@@ -174,14 +225,14 @@ Version **2.4.0** is a quality-of-life release for the things you reach for whil
 - **Size and RAM/CPU targets kept.** `dist/Lilt.exe` is **92.7 MB** (88.4 MiB),
   under 100 MB; the widgets are GDI+ drawing and one small hidden hotkey window
   in the existing host process, and both options are off by default. Measured
-  on 2.4.4 with the official benchmark (new options off, Spotify playing):
-  fresh hidden **44.0 MB private WS** and 0.797% of one core; window open
-  **104.7 MB** and 3.337% of one core; after closing **48.0 MB** and 0.771%;
-  after the 3-minute soak **49.0 MB** and **0.552%** of one core (0.999
-  CPU-seconds over 181.1 s). `LiltMedia.exe` stayed at 31.1–32.3 MB working set
-  (16.6–17.9 MB private bytes) and the Node backend at 55.3–59.2 MB working set.
+  on 2.4.5 with the official benchmark (new options off, Spotify playing):
+  fresh hidden **42.7 MB private WS** and 0.692% of one core; window open
+  **109.3 MB** and 3.976% of one core; after closing **49.1 MB** and 0.795%;
+  after the 3-minute soak **50.9 MB** and **0.611%** of one core (1.109
+  CPU-seconds over 181.4 s). `LiltMedia.exe` stayed at 28.8–30.6 MB working set
+  (14.5–16.2 MB private bytes) and the Node backend at 56.1–62.9 MB working set.
   Every target is met: dashboard under 120 MB, tray under 55 MB after the soak,
-  tray CPU under 1%, helper about 31–32 MB, and fresh tray at 44.0 MB. The Node
+  tray CPU under 1%, helper about 29–31 MB, and fresh tray at 42.7 MB. The Node
   backend runs with `NODE_OPTIONS=--max-old-space-size=80` so its heap stays flat
   in long tray sessions (about 3 MB lower in a 160 s comparison).
 
@@ -271,10 +322,11 @@ real-process measurements:
     private WS, mostly Edge's six processes); the tray state is 43–53 MB private
     WS. `npm run benchmark` reproduces this table in `build/benchmark.json`.
 
-Version **2.2.1** also keeps `v2.2.0`'s update checksum model: `SHA256SUMS.txt`
-comes from the same GitHub release, which detects corruption/mismatches but is
-not an independent publisher signature. Code signing or an independently signed
-release manifest remains future work.
+Version **2.2.1** kept `v2.2.0`'s update checksum model: `SHA256SUMS.txt` came
+from the same GitHub release, which detects corruption/mismatches but was not
+an independent publisher signature. **2.4.5** adds the independently signed
+update manifest; Authenticode code signing of `Lilt.exe` itself remains future
+work.
 
 Version **2.2.0** adds playback controls, a Settings tab, in-app updates and
 extra protection for local data:
@@ -295,8 +347,9 @@ extra protection for local data:
   removed.
 - **In-app updates.** Lilt checks the latest GitHub release (`ady-exe/lilt`)
   on launch and every six hours, shows an update pill and tray notification,
-  and can download and verify the new `Lilt.exe` against the release's
-  SHA256SUMS.txt. **Restart & update** closes Lilt cleanly, swaps the
+  and downloads the new `Lilt.exe`. From 2.4.5 it first verifies the release's
+  Ed25519-signed `SHA256SUMS.txt.sig` manifest, then checks the executable
+  against `SHA256SUMS.txt`. **Restart & update** closes Lilt cleanly, swaps the
   executable through a small self-updater and reopens the new version. The
   updater never touches settings, statistics, logs or the backup folder.
 - **Lighter when hidden.** Closing or minimizing Lilt hides it to the tray and
@@ -447,21 +500,24 @@ instance).
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 202 tests in 22 files, no network or real Discord/Spotify needed
+npm test           # 206 tests in 23 files, no network or real Discord/Spotify needed
 npm run check      # both
 npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt)
+npm run sign-release  # signs dist/SHA256SUMS.txt with the Ed25519 release key
 npm run benchmark  # optional real-process RAM/CPU run (needs dist/Lilt.exe and the Spotify desktop app)
-npm run widget-benchmark  # optional mini-player/notification leak and stress run (accepts --cycles, --soak-seconds, --track-changes)
+npm run widget-benchmark  # optional mini-player/notification leak and stress run (accepts --cycles, --soak-seconds, --track-changes, --isolated-desktop)
 ```
 
 Tests use Node's built-in runner, fake or mocked timers, fake `fetch` functions,
 fake playback sources and child processes, temporary data folders and local named
-pipes that imitate Discord's IPC. Nothing touches a real Spotify account, a real
-Windows media session or a running Discord client. The only live smoke test is
-manual: run the built app while the Spotify desktop app plays and watch
-`/api/state`. `.github/workflows/check.yml` runs `npm run check` on windows-latest
-for pushes and pull requests, and `.editorconfig` keeps line endings/spacing
-consistent between editors.
+pipes that imitate Discord's IPC. `test/artworkPolicy.test.ts` also compiles and
+runs the real C# `ArtworkPolicy` tests with the .NET Framework compiler on
+Windows, so those checks run in CI too. Nothing touches a real Spotify account,
+a real Windows media session or a running Discord client. The live smoke tests
+are the optional benchmarks and manual app checks. `.github/workflows/check.yml`
+runs `npm run check` on windows-latest for pushes and pull requests, and
+`.editorconfig` keeps line endings/spacing consistent between editors.
+`CONTRIBUTING.md` and `SECURITY.md` cover contributions and private reports.
 
 ## Releasing
 
@@ -478,12 +534,30 @@ consistent between editors.
    `dist/THIRD-PARTY-NOTICES.txt`. Use `--skip-icon` to skip the browser/icon
    step; both `--skip-icon` and a failed browser render reuse an existing
    `build/icon.ico` when there is one.
-3. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v2.4.4`.
-4. Copy the public files to the release repository working copy
+3. `npm run sign-release` to write `dist/SHA256SUMS.txt.sig` using the release
+   key embedded in `src/updateSigningKey.ts`.
+4. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
+   source repo, e.g. `git tag v2.4.5`.
+5. Copy the public files to the release repository working copy
    (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v2.4.4` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
-   `dist/LICENSE.txt` and `dist/THIRD-PARTY-NOTICES.txt`.
+   release `v2.4.5` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
+   `dist/SHA256SUMS.txt.sig`, `dist/LICENSE.txt` and
+   `dist/THIRD-PARTY-NOTICES.txt`.
+
+### Release signing
+
+`SHA256SUMS.txt.sig` is a small JSON manifest (`version: 1`,
+`algorithm: "ed25519"`, `file: "SHA256SUMS.txt"`, `keyId`, `signature`) whose
+signature covers the exact bytes of `SHA256SUMS.txt`. The app embeds the public
+key and key id in `src/updateSigningKey.ts` and rejects unsigned, tampered or
+wrong-key manifests before reading the checksum. The matching private key lives
+at `~/.lilt/release-signing-key.pem` (or `LILT_RELEASE_KEY`), outside the repo;
+back it up safely. `scripts/release-keygen.mjs` creates a new Ed25519 key pair
+when rotating, and `scripts/sign-release.mjs` refuses to sign with a key that
+does not match the embedded key id. Losing the private key means old installs
+cannot verify updates signed with a new key — plan rotations before that
+happens. `Lilt.exe` is still not Authenticode-signed; that requires a code-signing
+certificate and is separate from the signed update manifest.
 
 The packaged `dist/Lilt.exe` is a small C# desktop host with an embedded Node 24
 backend (single-executable SEA, about 88 MB), the native `LiltMedia.exe` media
@@ -631,13 +705,16 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
     (`coral`/`violet`/`mint`/`amber`/`sky`, with the coral default) for the
     native widgets.
   - `ArtworkLoader` downloads cover art over HTTPS only (5 s timeouts, 6 MB cap,
-    TLS 1.2, manual HTTPS-only redirects up to three hops), rejects images over
-    4096 px on either side or 16 million pixels, scales it once to a 192×192
-    square and keeps an 8-entry in-memory cache. Evicted entries are disposed,
-    callers get owned clones (`TakeCachedCopy`) that the widgets dispose when
-    replaced or closed, and failed URLs live in a bounded 64-entry FIFO set so
-    pages do not refetch them and the set cannot grow without limit. Results are
-    marshalled back to the UI thread through a hidden `Control`.
+    TLS 1.2, manual HTTPS-only redirects up to three hops), checks dimensions
+    from PNG/GIF/BMP/JPEG headers before GDI+ decodes them (with a post-decode
+    fallback), rejects images over 4096 px on either side or 16 million pixels,
+    scales it once to a 192×192 square and keeps an 8-entry LRU cache. Evicted
+    entries are disposed, callers get owned clones (`TakeCachedCopy`) that the
+    widgets dispose when replaced or closed, and failed URLs live in a bounded
+    64-entry set that expires after 5 minutes. Results are marshalled back to the
+    UI thread through a hidden `Control`. The pure rules live in
+    `ArtworkPolicy.cs` (`ArtworkPolicy` and `ArtworkFailureCache`) and are unit
+    tested by C# tests in CI.
   - `MiniPlayerForm` is one borderless, always-on-top, custom-painted window
     (384×140 logical pixels, DPI-scaled) with a 250 ms repaint timer only while
     visible and playing. Windows 11 rounds it through DWM (no outline stroke);
@@ -951,9 +1028,10 @@ host (C# 5 / .NET Framework WinForms compiled with the built-in `csc.exe` as a
      drive `UpdateService`: `check` fetches
      `https://api.github.com/repos/ady-exe/lilt/releases/latest`, compares
      semantic versions and stores release notes/URL; `download` fetches the
-     release's `SHA256SUMS.txt` and `Lilt.exe` (streamed with a 10 min timeout,
-     progress 0–100), checks the SHA-256 and a minimum size, and stores the
-     verified file in `LILT_UPDATE_DIR` as `Lilt-<version>.exe`; `install`
+     release's `SHA256SUMS.txt`, verifies its Ed25519 `SHA256SUMS.txt.sig`
+     manifest with the embedded key, fetches `Lilt.exe` (streamed with a 10 min
+     timeout, progress 0–100), checks the SHA-256 and a minimum size, and stores
+     the verified file in `LILT_UPDATE_DIR` as `Lilt-<version>.exe`; `install`
      marks it `installing` and `GET /api/update/plan` returns
      `{ version, file, sha256 }` for the host; `cancel-install` puts the button
      back with an error. Automatic checks run on the desktop host when
@@ -1026,7 +1104,8 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | --- | --- |
 | `src/main.ts` | Background service entry point: data folder, logger, bundles the UI files as text, starts `LiltApp` (with `onQuitRequested` wired to a clean shutdown), opens the browser in dev mode, probes a busy port to tell a running Lilt from another program, watches `LILT_PARENT_PID` when launched by the desktop host, and handles Ctrl+C/SIGTERM. |
 | `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state and the host snapshot, the 100 ms presence tick, lyric/artwork/Spotify page loading and retry rules, the six dashboard previews, statistics and backup folder wiring, diagnostics, artwork deferral, seek + playback controls, Spotify reconnect, Start with Windows, update check/download/install/cancel, local data resets, runtime presence pause, and backend methods (`requestQuit`/`requestStop`). |
-| `src/update.ts` | `UpdateService`: GitHub latest-release check (semver comparison, friendly rate-limit/network errors), streamed download with progress, `SHA256SUMS.txt` verification, ready install plan for the host, cancel-install, auto-check scheduling (startup + every 6 h). Never touches user data. |
+| `src/update.ts` | `UpdateService`: GitHub latest-release check (semver comparison, friendly rate-limit/network errors), Ed25519-signed `SHA256SUMS.txt.sig` manifest verification, streamed download with progress, `SHA256SUMS.txt` verification, ready install plan for the host, cancel-install, auto-check scheduling (startup + every 6 h). Never touches user data. |
+| `src/updateSigningKey.ts` | Embedded Ed25519 public key and key id for update manifest verification; the private key lives outside the repo. |
 | `src/startup.ts` | `StartupSetting`: reads the per-user `Run` entry via `reg.exe` (10 s cache) and changes it by invoking the host's `--startup on\|off`. |
 | `src/parent.ts` | `isProcessAlive(pid)`: process-existence check used by the background service to notice its desktop window is gone (`process.kill(pid, 0)`). |
 | `src/media/Program.cs` | Native `LiltMedia.exe`: low-memory C# WinRT helper for SMTC sampling (200 ms, timeline anchors + controls), stdin commands (`playPause`, `next`, `previous`, `seek`, `quit`), stdout JSON responses, parent check, and a brief GC/finalizer pass every 25 polls (about 5 s) so native WinRT wrappers do not accumulate. |
@@ -1053,7 +1132,8 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `src/server/server.ts` | HTTP server, routing (config, playback seek/control, Spotify/Discord reconnect, startup, updates + plan, data reset, presence pause/test, host snapshot, app quit/stop), validation, security headers, `DashboardServer`, `/api/health` identity and `probeRunningLilt`. |
 | `src/desktop/Program.cs` | Desktop entry point (`winexe`): `--startup`, `--apply-update`, `--quit`, single-instance mutex and show/quit events, extraction of embedded backend/`LiltMedia.exe`/WebView2 files to `%LOCALAPPDATA%\Lilt\app\<version>` (refreshed when the host exe is newer), old-version cleanup, `AssemblyResolve` and `SetLoaderDllFolderPath` setup. |
 | `src/desktop/LiltApplication.cs` | Tray icon and lifetime: port choice, backend launch/health wait/auto-restart (5 attempts), `/api/host` polling (track item and direct Play/Pause/Next/Previous, presence state, open-on-play, mini-player, track-change notifications, global shortcuts, dashboard quit), saving settings from the tray/mini-player via `POST /api/config`, update balloon/start-update flow, WebView2 disposal on hide/minimize, tray menu (Open Lilt, current song, Play/Pause, Next track, Previous track, Pause/Resume Discord presence, Compact mini-player, Track-change notifications, Reconnect Discord, Open in browser, Start with Windows, Check for updates, Quit Lilt), left-click-open tray icon, `--tray`/`--browser`, fallback to browser, cleanup of widgets/hotkeys/artwork on exit and session end. |
-| `src/desktop/HostWidgets.cs` | Native optional widgets for the host: `HostSnapshot` (parses the `/api/host` snapshot including `accent`), `AccentPalette` (the five Customize accent colours), `ArtworkLoader` (HTTPS-only cover downloads with HTTPS-only redirects, size and pixel limits, bounded failed-URL set, owned clones and a 192px square cache of 8), `MiniPlayerForm` (borderless always-on-top custom-painted 384×140 mini-player with a 96px cover, accent-dot eyebrow, title, artist, centred transport controls, elapsed/total time around a full-width accent-gradient progress bar, tinted with the chosen accent, DWM-rounded without an outline), `TrackToast` (368×96 no-activate accent-tinted track-change notification with 72px artwork that closes after 6 s), `HotkeyManager` (message-only `NativeWindow` with `RegisterHotKey`/`MOD_NOREPEAT`), and shared GDI+ drawing helpers. |
+| `src/desktop/ArtworkPolicy.cs` | Pure artwork security policy: allowed-URL check, manual HTTPS-only redirect resolution, image-dimension limits, PNG/GIF/BMP/JPEG header dimension parsers and the bounded 5-minute failure cache. Unit tested by `test/artworkPolicyTests.cs` (compiled and run from `test/artworkPolicy.test.ts`). |
+| `src/desktop/HostWidgets.cs` | Native optional widgets for the host: `HostSnapshot` (parses the `/api/host` snapshot including `accent`), `AccentPalette` (the five Customize accent colours), `ArtworkLoader` (HTTPS-only cover downloads with HTTPS-only redirects, header/decoded size limits, bound/expiring failed-URL set, owned clones and a 192px square LRU cache of 8), `MiniPlayerForm` (borderless always-on-top custom-painted 384×140 mini-player with a 96px cover, accent-dot eyebrow, title, artist, centred transport controls, elapsed/total time around a full-width accent-gradient progress bar, tinted with the chosen accent, DWM-rounded without an outline, rescales on `WM_DPICHANGED`), `TrackToast` (368×96 no-activate accent-tinted track-change notification with 72px artwork that closes after 6 s and rescales on DPI changes), `HotkeyManager` (message-only `NativeWindow` with `RegisterHotKey`/`MOD_NOREPEAT`), and shared GDI+ drawing helpers. |
 | `src/lookupCache.ts` | `LookupCache`: small LRU plus in-flight deduplication shared by `ArtworkService` and `SpotifyLinkService` (caches hits and misses, never errors). |
 | `src/desktop/BrowserWindow.cs` | WebView2 window: dark WinForms form + DWM title bar, lazy WebView2 environment in `%LOCALAPPDATA%\Lilt\WebView2` with lean startup flags plus `--single-process --disable-gpu` (SmartScreen stays enabled), external links via `ShellOpen`, close or minimize hides to tray and releases WebView2, recreated next time. |
 | `src/desktop/HostSupport.cs` | Desktop helpers: `HostLog`, localhost `Http` client, `PortChooser`, per-user `StartupRegistry`, `MiniJson`, `ShellOpen` (clean-env browser launch), `SelfUpdater` (rollback-safe exe swap: ReplaceFile, move-old-aside/install/restore fallback, direct CreateProcess relaunch; keeps `Lilt.exe.old` on failure), `BackendService` (hidden child, env setup, output tail, health polling, clean `/api/app/stop` stop with kill only as fallback). |
@@ -1069,8 +1149,9 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `scripts/webview2.mjs` | Build-time helper: downloads the pinned `Microsoft.Web.WebView2` NuGet package, verifies its SHA-256 and extracts the managed DLLs, x64 loader and licence/notice texts into `build/webview2` (cached; never a runtime download). |
 | `scripts/package.mjs` | Produces the desktop app: bundles, compiles the native C# `LiltMedia.exe` helper, builds the stamped backend SEA, fetches WebView2, compiles and stamps the C# host, embeds backend + media helper + WebView2 resources, and writes `dist/Lilt.exe`, checksums, licence and third-party notices. |
 | `scripts/benchmark.mjs` | Optional real-process benchmark (`npm run benchmark`): copies `dist/Lilt.exe` to an isolated folder, measures hidden-fresh, open-window, hidden-after-close and hidden-soak states, sums every Lilt child process's working set, private bytes, private working set and CPU time, and writes `build/benchmark.json`. Accepts `--soak-seconds N`. |
-| `scripts/widget-benchmark.mjs` | Optional native-widget stress benchmark (`npm run widget-benchmark`): runs isolated close/reopen cycles across accents, a visible mini-player soak and optional real Spotify track changes, samples host and process-tree private working set, CPU, handles and GDI/USER object counts, warns about external clicks/dashboard opens, and writes `build/widget-benchmark.json`. Accepts `--cycles N`, `--soak-seconds N` and `--track-changes N`. |
-| `test/*.test.ts` | Unit + integration tests, 202 in 22 files (`desktop.test.ts` guards the manifest, host build, embedded resources, media helper, updater, shell env cleanup, direct tray controls, mini-player/notification/hotkey widgets, playback/update/restart wiring and hide/dispose behaviour; `dashboard.test.ts` checks the five-tab markup, every `byId` target, appearance controls and CSS themes, rich recently played rows, mini-player/notification/shortcut settings, update/settings controls and tab wiring; `config.test.ts` covers appearance, mini-player, notification and shortcut validation/normalisation; `app.test.ts` drives the full flow through HTTP; `appFeatures.test.ts` covers startup, playback controls, host state, reconnect and the update check/download/install/cancel API; `update.test.ts` covers versions, download/checksum/install plan/cancel and errors; `dataSafety.test.ts` covers config mirrors, statistics safety copies/restores and intentional clears; `playbackSync.test.ts` covers timeline anchors, seek guard, jump filter, controls and the native helper protocol; `stats.test.ts` covers play counting, checkpoints, crash recovery, artwork storage/backfill and migration, clear and newer-schema protection; `diagnostics.test.ts`, `log.test.ts`, `planner.test.ts`, `publisher.test.ts`, `spotifyLink.test.ts` and `rateLimit.test.ts` cover the rest). |
+| `scripts/widget-benchmark.mjs` | Optional native-widget stress benchmark (`npm run widget-benchmark`): runs isolated close/reopen cycles across accents, a mini-player soak and optional real Spotify track changes, samples host and process-tree private working set, CPU, handles and GDI/USER object counts, separates one-time warm-up from steady-state growth after the widgets open, warns about external clicks/dashboard opens, and writes `build/widget-benchmark.json`. Accepts `--cycles N`, `--soak-seconds N`, `--track-changes N` and `--isolated-desktop` (builds and runs `scripts/launch-on-desktop.cs` on a separate Windows desktop for unattended soaks). |
+| `scripts/sign-release.mjs` / `scripts/release-keygen.mjs` | Ed25519 release signing: `npm run sign-release` signs `dist/SHA256SUMS.txt` into `dist/SHA256SUMS.txt.sig` and checks that the private key matches the key id embedded in `src/updateSigningKey.ts`; `npm run release-keygen` creates a key pair for rotation. Private keys stay outside the repo. |
+| `test/*.test.ts` | Unit + integration tests, 206 in 23 files (`desktop.test.ts` guards the manifest, host build, embedded resources, media helper, updater, shell env cleanup, direct tray controls, mini-player/notification/hotkey widgets, playback/update/restart wiring and hide/dispose behaviour; `artworkPolicy.test.ts` compiles and runs the real C# `artworkPolicyTests.cs`; `dashboard.test.ts` checks the five-tab markup, every `byId` target, appearance controls and CSS themes, rich recently played rows, mini-player/notification/shortcut settings, update/settings controls and tab wiring; `config.test.ts` covers appearance, mini-player, notification and shortcut validation/normalisation; `app.test.ts` drives the full flow through HTTP; `appFeatures.test.ts` covers startup, playback controls, host state, reconnect and the update check/download/install/cancel API; `update.test.ts` covers versions, signed-manifest verification, download/checksum/install plan/cancel and errors; `dataSafety.test.ts` covers config mirrors, statistics safety copies/restores and intentional clears; `playbackSync.test.ts` covers timeline anchors, seek guard, jump filter, controls and the native helper protocol; `stats.test.ts` covers play counting, checkpoints, crash recovery, artwork storage/backfill and migration, clear and newer-schema protection; `diagnostics.test.ts`, `log.test.ts`, `planner.test.ts`, `publisher.test.ts`, `spotifyLink.test.ts` and `rateLimit.test.ts` cover the rest). |
 | `docs/` | Screenshots used by the public README and guide. |
 
 ## Design notes
@@ -1099,19 +1180,19 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   `NODE_OPTIONS=--max-old-space-size=80` (its live heap is a few megabytes),
   which keeps its private working set from expanding during a long tray soak
   (about 3 MB lower in a 160 s comparison) without raising CPU. Measured on
-  2.4.4 over all Lilt child processes with the new options off, each state after
-  a 60 s settle: hidden fresh 150.9 MB working set / 110.7 MB private / **44.0
-  MB private working set** (5 processes, 0 WebView2, 0.797% of one core);
-  window open 397.4 / 184.8 / **104.7 MB private WS** (7 processes, 2 WebView2:
-  browser + crashpad, 3.337% of one core); hidden after closing 164.4 / 115.3 /
-  **48.0 MB private WS** (0 WebView2, 0.771% of one core); hidden 3-minute soak
-  166.5 / 116.6 / **49.0 MB private WS** with 0.999 CPU-seconds over 181.1 s
-  (0.552% of one core). `LiltMedia.exe` sat at 31.1–32.3 MB working set /
-  16.6–17.9 MB private bytes and the Node backend at 55.3–59.2 MB working set. All
-  targets are met: dashboard under 120 MB (104.7), tray under 55 MB after the
-  soak (49.0), tray CPU under 1% (0.552%), helper about 31–32 MB, and fresh tray
-  at 44.0 MB. With the mini-player visible the host process has stayed around
-  34–35 MB private in testing. `scripts/benchmark.mjs` (`npm run benchmark`)
+  2.4.5 over all Lilt child processes with the new options off, each state after
+  a 60 s settle: hidden fresh 166.1 MB working set / 110.2 MB private / **42.7
+  MB private working set** (5 processes, 0 WebView2, 0.692% of one core);
+  window open 424.6 / 192.2 / **109.3 MB private WS** (7 processes, 2 WebView2:
+  browser + crashpad, 3.976% of one core); hidden after closing 182.6 / 118.3 /
+  **49.1 MB private WS** (0 WebView2, 0.795% of one core); hidden 3-minute soak
+  185.7 / 120.0 / **50.9 MB private WS** with 1.109 CPU-seconds over 181.4 s
+  (0.611% of one core). `LiltMedia.exe` sat at 28.8–30.6 MB working set /
+  14.5–16.2 MB private bytes and the Node backend at 56.1–62.9 MB working set. All
+  targets are met: dashboard under 120 MB (109.3), tray under 55 MB after the
+  soak (50.9), tray CPU under 1% (0.611%), helper about 29–31 MB, and fresh tray
+  at 42.7 MB. With the mini-player visible the host process has stayed around
+  34–37 MB private in testing. `scripts/benchmark.mjs` (`npm run benchmark`)
   reproduces the table in `build/benchmark.json`. The single-process mode is
   outside Edge's normal supported architecture; Lilt mitigates that by only
   showing its own local dashboard, opening external links in the default
@@ -1133,15 +1214,19 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   when Customize changes; the toast is `WS_EX_NOACTIVATE`/`WS_EX_TOOLWINDOW`,
   closes itself after 6 s and never takes focus. Cover art for both is
   downloaded over HTTPS only (5 s timeouts, 6 MB cap, TLS 1.2, manual HTTPS-only
-  redirects up to three hops, at most 4096 px per side and 16 million pixels),
-  scaled once to 192×192 and kept in an 8-entry in-memory cache. Evicted entries
-  are disposed, failed URLs are kept in a bounded 64-entry FIFO set, and each
-  widget owns and disposes its displayed copy, so the cache can never dispose a
-  bitmap while it is being painted. `npm run widget-benchmark`
+  redirects up to three hops, header-checked at most 4096 px per side and 16
+  million pixels before decoding), scaled once to 192×192 and kept in an 8-entry
+  LRU cache. Evicted entries are disposed, failed URLs are kept in a bounded
+  64-entry set that expires after 5 minutes, and each widget owns and disposes
+  its displayed copy, so the cache can never dispose a bitmap while it is being
+  painted. Both native windows rescale themselves when Windows sends
+  `WM_DPICHANGED` (dragging between monitors with different scaling) and the
+  mini-player clamps back inside the working area. `npm run widget-benchmark`
   (`scripts/widget-benchmark.mjs`) exercises repeated close/reopen cycles, a
-  visible soak and real track changes, reporting host/process-tree memory, CPU,
-  handles and GDI/USER counts (with `--soak-seconds 1800 --track-changes 100`
-  for the long soak). The artwork float in the
+  soak and real track changes, reporting host/process-tree memory, CPU, handles
+  and GDI/USER counts; add `--isolated-desktop` to run the windows on a separate
+  Windows desktop for unattended soaks (`--soak-seconds 1800 --track-changes 100`
+  for the long run). The artwork float in the
   dashboard is a single transform-only CSS animation, and **Reduce motion** (or
   Windows' reduced motion setting) stops it; recently played thumbnails are
   lazy-loaded and fall back to a note if an image fails.
@@ -1189,8 +1274,9 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 - **Updates are verified, not automatic downloads.** Lilt only checks the
   latest public GitHub release and shows a notification/pill. Downloading is
   explicit, streams to `%LOCALAPPDATA%\Lilt\updates`, verifies the release's
-  `SHA256SUMS.txt` before marking the file ready, and installing hands the
-  verified exe to the host's `SelfUpdater`, which swaps the executable after a
+  signed `SHA256SUMS.txt.sig` manifest and `SHA256SUMS.txt` before marking the
+  file ready, and installing hands the verified exe to the host's `SelfUpdater`,
+  which swaps the executable after a
   clean shutdown and relaunches. Settings, statistics and backups are never
   modified by the updater.
 - **No secrets in the browser.** The dashboard receives status booleans and

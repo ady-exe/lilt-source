@@ -150,6 +150,7 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   // Desktop extras: native mini-player, tray toggles, track-change
   // notifications and optional global shortcuts.
   assert.match(packager, /HostWidgets\.cs/);
+  assert.match(packager, /ArtworkPolicy\.cs/);
   assert.match(app, /Compact mini-player/);
   assert.match(app, /Track-change notifications/);
   assert.match(app, /ApplyMiniPlayer\(/);
@@ -199,21 +200,37 @@ test('the packaged exe is a windowless WinForms/WebView2 tray host around the No
   assert.match(widgets, /TopMost = true/, 'the mini-player and toast stay above other windows');
   assert.match(widgets, /WS_EX_NOACTIVATE/, 'track-change notifications never steal focus');
   assert.match(widgets, /ShowWithoutActivation/);
-  assert.match(widgets, /"https:\/\/"/, 'only https cover art is downloaded for the native widgets');
-  assert.match(widgets, /MaxEntries = 8/);
   // Artwork ownership and download hardening: evicted cache entries are
-  // disposed, callers get owned clones, failed URLs are bounded, redirects are
-  // checked manually and stay on HTTPS, and oversized images are rejected.
+  // disposed, callers get owned clones, failed URLs are bounded and expire,
+  // redirects are checked manually and stay on HTTPS, and oversized images are
+  // rejected before decoding where the header is recognised.
+  const artworkPolicy = readSource('src/desktop/ArtworkPolicy.cs');
+  assert.match(artworkPolicy, /"https:\/\/"/, 'only https cover art is downloaded for the native widgets');
+  assert.match(widgets, /MaxEntries = 8/);
+  // Both native widgets rescale themselves when dragged to a monitor with a different DPI.
+  assert.equal((widgets.match(/private const int WmDpiChanged = 0x02E0;/g) ?? []).length, 2, 'mini-player and toast both handle per-monitor DPI changes');
+  assert.match(widgets, /ClampToWorkingArea\(\)/);
+  assert.match(widgets, /if \(Visible\) PositionToast\(\);/);
+  assert.match(artworkPolicy, /class ArtworkPolicy/);
+  assert.match(artworkPolicy, /MaxArtworkBytes = 6 \* 1024 \* 1024/);
+  assert.match(artworkPolicy, /MaxFailedEntries = 64/);
+  assert.match(artworkPolicy, /FailedUrlTtl = TimeSpan\.FromMinutes\(5\)/);
+  assert.match(artworkPolicy, /MaxRedirects = 3/);
+  assert.match(artworkPolicy, /MaxArtworkDimension = 4096/);
+  assert.match(artworkPolicy, /MaxArtworkPixels = 16L \* 1000 \* 1000/);
+  assert.match(artworkPolicy, /TryReadDimensions\(/);
+  assert.match(artworkPolicy, /class ArtworkFailureCache/);
   assert.match(widgets, /TakeCachedCopy\(string url\)/);
   assert.match(widgets, /evicted\.Dispose\(\)/);
   assert.match(widgets, /old\.Dispose\(\)/);
-  assert.match(widgets, /MaxFailedEntries = 64/);
-  assert.match(widgets, /failedOrder\.Dequeue\(\)/);
-  assert.match(widgets, /MaxRedirects = 3/);
-  assert.match(widgets, /MaxArtworkDimension = 4096/);
-  assert.match(widgets, /MaxArtworkPixels = 16 \* 1000 \* 1000/);
+  assert.match(widgets, /lru\.AddFirst\(url\)/);
+  assert.match(widgets, /lru\.RemoveLast\(\)/);
+  assert.match(widgets, /ArtworkPolicy\.TryReadDimensions\(bytes/);
+  assert.match(widgets, /ArtworkPolicy\.EnsureDimensions\(source\.Width, source\.Height\)/);
+  assert.match(widgets, /failed\.Remember\(url\)/);
+  assert.match(widgets, /failed\.Contains\(url\)/);
   assert.match(widgets, /request\.AllowAutoRedirect = false/);
-  assert.match(widgets, /Cover art redirect must stay on HTTPS/);
+  assert.match(widgets, /ArtworkPolicy\.ResolveRedirect\(current, response\.Headers\["Location"\]\)/);
   assert.match(widgets, /public bool SetArtwork\(string url, Image image\)/);
   assert.match(app, /TakeCachedArtwork\(url\)/);
   assert.doesNotMatch(app, /artworkLoader\.Cached\(/, 'widgets own copies instead of borrowing cache bitmaps');
