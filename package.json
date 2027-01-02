@@ -32,10 +32,10 @@
     "release-keygen": "node scripts/release-keygen.mjs"
   },
   "devDependencies": {
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "esbuild": "0.28.2",
     "postject": "1.0.0-alpha.6",
     "rcedit": "5.0.2",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }
