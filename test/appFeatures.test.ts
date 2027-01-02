@@ -120,6 +120,8 @@ function makeUpdateService(tmpDir: string, exeBytes: Buffer) {
     autoCheck: () => false,
     publicKeyPem,
     signingKeyId: keyId,
+    // This fixture drives the Windows in-app updater flow; Linux only checks.
+    platform: 'win32',
   });
 }
 
