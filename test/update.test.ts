@@ -49,7 +49,7 @@ function makeService(
   tmpDir: string,
   version: string,
   release: Record<string, unknown> | null,
-  options: { exeBytes?: Buffer; overrideHash?: string; badSignature?: boolean } = {},
+  options: { exeBytes?: Buffer; overrideHash?: string; badSignature?: boolean; platform?: NodeJS.Platform } = {},
 ) {
   const exeBytes = options.exeBytes ?? EXE_BYTES;
   const calls: string[] = [];
@@ -83,9 +83,24 @@ function makeService(
     autoCheck: () => false,
     publicKeyPem: TEST_PUBLIC_PEM,
     signingKeyId: TEST_KEY_ID,
+    platform: options.platform ?? 'win32',
   });
   return { service, calls };
 }
+
+test('UpdateService checks releases on Linux but only offers a manual download', async (t: TestContext) => {
+  const tmp = makeTempDir('update-linux');
+  t.after(tmp.cleanup);
+  const { service } = makeService(tmp.dir, '2.2.0', releasePayload('2.3.0'), { platform: 'linux' });
+  const state = await service.check(true);
+  assert.equal(state.status, 'available');
+  assert.equal(state.latestVersion, '2.3.0');
+  assert.equal(state.manualOnly, true);
+  await assert.rejects(service.download(), /not available on Linux/);
+
+  const windows = makeService(tmp.dir, '2.2.0', releasePayload('2.3.0'), { platform: 'win32' });
+  assert.equal((await windows.service.check(true)).manualOnly, false);
+});
 
 test('the embedded update signing key is Ed25519 and its id matches the public key', () => {
   const key = createPublicKey(UPDATE_SIGNING_PUBLIC_KEY);

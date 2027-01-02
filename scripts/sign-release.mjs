@@ -40,7 +40,8 @@ if (!embeddedId || embeddedId !== keyId) {
 
 const sums = readFileSync(sumsPath);
 const sumsText = sums.toString('utf8');
-if (!/^[a-f0-9]{64}  Lilt\.exe\r?\n?$/.test(sumsText)) {
+const sumLines = sumsText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+if (sumLines.length === 0 || sumLines.some((line) => !/^[a-f0-9]{64}  [A-Za-z0-9._+-]+$/.test(line))) {
   console.error('dist/SHA256SUMS.txt does not look like a Lilt checksum file.');
   process.exit(1);
 }

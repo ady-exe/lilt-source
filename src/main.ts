@@ -17,8 +17,54 @@ const DASHBOARD_ASSETS = {
   logo: logoSvg,
 };
 
+const CLI_ARGS = process.argv.slice(2);
+
 function shouldOpenBrowser(): boolean {
-  return !process.argv.includes('--no-open') && process.env.LILT_NO_OPEN !== '1';
+  return !CLI_ARGS.includes('--no-open') && process.env.LILT_NO_OPEN !== '1';
+}
+
+function printHelp(): void {
+  console.log(`Lilt ${APP_VERSION} — the lyric you're hearing, on your Discord status
+
+Usage: lilt [options]
+
+Options:
+  --no-open     Start without opening the dashboard in your browser
+  --stop, --quit  Stop a running Lilt instance
+  --version     Print the version
+  --help        Show this help
+
+Environment:
+  LILT_PORT           Dashboard port (default 43820, or the next free port)
+  LILT_DATA_DIR       Override the data folder
+  LILT_BACKUP_DIR     Override the safety-backup folder
+  LILT_MEDIA_HELPER   Override the media helper path`);
+}
+
+async function stopRunningLilt(): Promise<number> {
+  const port = resolveDashboardPort();
+  const running = await probeRunningLilt(port);
+  if (!running) {
+    console.error('Lilt is not running.');
+    return 1;
+  }
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/app/stop`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    await response.body?.cancel().catch(() => {});
+    if (!response.ok) {
+      console.error(`Lilt did not stop cleanly (HTTP ${response.status}).`);
+      return 1;
+    }
+    console.log(`Stopped Lilt ${running.version}.`);
+    return 0;
+  } catch {
+    console.error('Could not reach Lilt to stop it.');
+    return 1;
+  }
 }
 
 function printBanner(dashboardUrl: string, dataDir: string): void {
@@ -32,6 +78,19 @@ function printBanner(dashboardUrl: string, dataDir: string): void {
 }
 
 async function main(): Promise<void> {
+  if (CLI_ARGS.includes('--help') || CLI_ARGS.includes('-h')) {
+    printHelp();
+    return;
+  }
+  if (CLI_ARGS.includes('--version') || CLI_ARGS.includes('-v')) {
+    console.log(`Lilt ${APP_VERSION}`);
+    return;
+  }
+  if (CLI_ARGS.includes('--stop') || CLI_ARGS.includes('--quit')) {
+    process.exitCode = await stopRunningLilt();
+    return;
+  }
+
   const store = new Store();
   const logger = new Logger(store.logPath);
 
@@ -72,10 +131,13 @@ async function main(): Promise<void> {
         if (shouldOpenBrowser()) openInBrowser(url);
         return;
       }
+      const example = process.platform === 'win32'
+        ? '$env:LILT_PORT = "43920"; .\\Lilt.exe'
+        : 'LILT_PORT=43920 lilt';
       logger.error(
         `Port ${port} is already in use by another program, so Lilt could not start. ` +
           'Close that program, or choose another port with LILT_PORT, for example: ' +
-          '$env:LILT_PORT = "43920"; .\\Lilt.exe',
+          example,
       );
       process.exitCode = 1;
       return;

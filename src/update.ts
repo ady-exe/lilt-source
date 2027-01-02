@@ -40,6 +40,8 @@ export interface UpdateState {
   /** True once the downloaded file has been verified and can be installed. */
   ready: boolean;
   autoCheck: boolean;
+  /** True when updates must be downloaded and installed manually (Linux). */
+  manualOnly: boolean;
 }
 
 export interface UpdateInstallPlan {
@@ -87,6 +89,8 @@ export interface UpdateServiceOptions {
   publicKeyPem?: string;
   /** Override the embedded release-signing key id (for tests). */
   signingKeyId?: string;
+  /** Platform deciding whether in-app install is available (defaults to process.platform). */
+  platform?: NodeJS.Platform;
 }
 
 function parseVersion(value: string): [number, number, number] | null {
@@ -204,6 +208,7 @@ export class UpdateService {
   private readonly intervalMs: number;
   private readonly publicKeyPem: string;
   private readonly signingKeyId: string;
+  private readonly canInstall: boolean;
 
   private stopped = true;
   private startupTimer: NodeJS.Timeout | null = null;
@@ -230,6 +235,7 @@ export class UpdateService {
     this.intervalMs = options.intervalMs ?? UPDATE_CHECK_INTERVAL_MS;
     this.publicKeyPem = options.publicKeyPem ?? UPDATE_SIGNING_PUBLIC_KEY;
     this.signingKeyId = options.signingKeyId ?? UPDATE_SIGNING_KEY_ID;
+    this.canInstall = (options.platform ?? process.platform) === 'win32';
     this.state = this.emptyState();
   }
 
@@ -247,6 +253,7 @@ export class UpdateService {
       progress: null,
       ready: false,
       autoCheck: this.autoCheck(),
+      manualOnly: !this.canInstall,
     };
   }
 
@@ -432,6 +439,9 @@ export class UpdateService {
 
   /** Download and verify the newer Lilt.exe. Does not install or restart anything. */
   async download(): Promise<UpdateState> {
+    if (!this.canInstall) {
+      throw new UserError('Automatic updates are not available on Linux yet. Download the latest release from GitHub.');
+    }
     if (this.downloadPromise) {
       await this.downloadPromise;
       return this.getState();

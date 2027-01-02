@@ -1,0 +1,14 @@
+#!/bin/sh
+# Lilt launcher: resolves its own location (even through a symlink), points the
+# app at the bundled MPRIS helper and starts the single-file backend binary.
+SELF=$0
+if command -v readlink >/dev/null 2>&1; then
+  RESOLVED=$(readlink -f -- "$0" 2>/dev/null || true)
+  if [ -n "$RESOLVED" ]; then SELF=$RESOLVED; fi
+fi
+DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+export LILT_EXE_PATH="${LILT_EXE_PATH:-$SELF}"
+if [ -z "${LILT_MEDIA_HELPER:-}" ] && [ -x "$DIR/lilt-media" ]; then
+  export LILT_MEDIA_HELPER="$DIR/lilt-media"
+fi
+exec "$DIR/lilt-bin" "$@"

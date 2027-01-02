@@ -268,7 +268,7 @@ export class DashboardServer {
           this.sendJson(response, 200, this.backend.getState());
           return;
         case '/api/startup': {
-          const body = await this.readJsonRequest(request, 'Send the Start with Windows choice as JSON.');
+          const body = await this.readJsonRequest(request, 'Send the startup choice as JSON.');
           this.backend.setStartup(body);
           this.sendJson(response, 200, this.backend.getState());
           return;

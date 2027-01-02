@@ -483,15 +483,16 @@
                 </div>
               </div>
 
+              <p class="help-note" id="linux-desktop-note" hidden>On Linux, Lilt runs its dashboard in your browser. The tray icon, mini-player, track notifications and global shortcuts are Windows-only for now.</p>
               <div class="setting-list">
                 <div class="setting-row">
                   <div class="setting-copy">
-                    <b>Start with Windows</b>
+                    <b id="startup-label">Start with Windows</b>
                     <small id="startup-note">Open hidden in the tray when you sign in.</small>
                   </div>
                   <button type="button" class="btn btn-small setting-toggle" id="startup-toggle" role="switch" aria-checked="false" disabled>Off</button>
                 </div>
-                <div class="setting-row">
+                <div class="setting-row" id="open-on-play-row">
                   <label class="setting-copy" for="pref-open-on-play">
                     <b>Open dashboard when a song starts</b>
                     <small>Bring the Lilt window up by itself.</small>
@@ -508,7 +509,7 @@
                   </div>
                   <button type="button" class="btn btn-small setting-toggle" id="presence-toggle">Pause</button>
                 </div>
-                <div class="setting-row">
+                <div class="setting-row" id="mini-player-row">
                   <label class="setting-copy" for="pref-mini-player">
                     <b>Compact mini-player</b>
                     <small>Always-on-top player with art, progress and controls.</small>
@@ -518,7 +519,7 @@
                     <span class="switch" aria-hidden="true"></span>
                   </label>
                 </div>
-                <div class="setting-row">
+                <div class="setting-row" id="notify-track-row">
                   <label class="setting-copy" for="pref-notify-track">
                     <b>Track-change notifications</b>
                     <small>Show artwork, title and artist when a new song starts.</small>
@@ -541,11 +542,11 @@
 
               <div class="panel-divider"></div>
 
-              <div class="shortcut-head">
+              <div class="shortcut-head" id="shortcut-section">
                 <b>Global shortcuts</b>
                 <span>Optional · Ctrl + Alt + key · active only while Lilt runs</span>
               </div>
-              <div class="shortcut-list">
+              <div class="shortcut-list" id="shortcut-list">
                 <label class="shortcut-row"><span>Play / pause</span><select id="shortcut-play-pause" data-shortcut="playPause"></select></label>
                 <label class="shortcut-row"><span>Next track</span><select id="shortcut-next" data-shortcut="next"></select></label>
                 <label class="shortcut-row"><span>Previous track</span><select id="shortcut-previous" data-shortcut="previous"></select></label>

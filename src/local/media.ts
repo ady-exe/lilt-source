@@ -17,6 +17,8 @@ export interface NativeMediaOptions {
   commandTimeoutMs?: number;
   log?: Log;
   spawnImpl?: SpawnProcess;
+  /** Human-readable platform name used in status/error messages. */
+  platformName?: string;
 }
 
 interface PendingCommand {
@@ -28,10 +30,10 @@ interface PendingCommand {
 export const HELPER_STOPPED_MESSAGE = 'Windows media lookup stopped. Restarting…';
 
 /**
- * Runs Lilt's native Windows media helper (LiltMedia.exe). The helper reads
- * Spotify's media session, writes one JSON sample per poll, and takes playback
- * commands over stdin: play/pause, next, previous and seek. One small C#
- * process replaces the PowerShell helper the source build still falls back to.
+ * Runs Lilt's native media helper: LiltMedia.exe on Windows (SMTC) or
+ * lilt-media on Linux (MPRIS over D-Bus). The helper reads Spotify's media
+ * session, writes one JSON sample per poll, and takes playback commands over
+ * stdin: play/pause, next, previous and seek.
  */
 export class NativeMediaProcess implements PlaybackSource {
   private readonly helperPath: string;
@@ -40,6 +42,8 @@ export class NativeMediaProcess implements PlaybackSource {
   private readonly commandTimeoutMs: number;
   private readonly log: Log | null;
   private readonly spawnImpl: SpawnProcess;
+  private readonly platformName: string;
+  private readonly stoppedMessage: string;
 
   private handlers: PlaybackSourceHandlers | null = null;
   private running = false;
@@ -56,6 +60,8 @@ export class NativeMediaProcess implements PlaybackSource {
     this.commandTimeoutMs = options.commandTimeoutMs ?? 5000;
     this.log = options.log ?? null;
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => spawn(command, args, spawnOptions));
+    this.platformName = options.platformName ?? 'Windows';
+    this.stoppedMessage = `${this.platformName} media lookup stopped. Restarting…`;
   }
 
   start(handlers: PlaybackSourceHandlers): void {
@@ -147,7 +153,7 @@ export class NativeMediaProcess implements PlaybackSource {
       );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      this.handleFailure(generation, `Could not start Windows media lookup: ${detail}`);
+      this.handleFailure(generation, `Could not start ${this.platformName} media lookup: ${detail}`);
       return;
     }
     this.child = child;
@@ -164,10 +170,10 @@ export class NativeMediaProcess implements PlaybackSource {
     child.stderr?.resume();
     child.stdin?.on('error', () => {});
     child.on('error', (error: Error) => {
-      this.handleFailure(generation, `Could not start Windows media lookup: ${error.message}`);
+      this.handleFailure(generation, `Could not start ${this.platformName} media lookup: ${error.message}`);
     });
     child.on('exit', () => {
-      this.handleFailure(generation, HELPER_STOPPED_MESSAGE);
+      this.handleFailure(generation, this.stoppedMessage);
     });
   }
 
@@ -178,7 +184,7 @@ export class NativeMediaProcess implements PlaybackSource {
     try {
       raw = JSON.parse(trimmed);
     } catch {
-      this.log?.warn('Ignoring unexpected output from the Windows media helper.');
+      this.log?.warn(`Ignoring unexpected output from the ${this.platformName} media helper.`);
       return;
     }
     if (typeof raw === 'object' && raw !== null && !Array.isArray(raw) && 'id' in raw) {
@@ -195,7 +201,7 @@ export class NativeMediaProcess implements PlaybackSource {
 
     const event = parseSmtcLine(trimmed);
     if (!event) {
-      this.log?.warn('Ignoring unexpected output from the Windows media helper.');
+      this.log?.warn(`Ignoring unexpected output from the ${this.platformName} media helper.`);
       return;
     }
     if (!this.handlers) return;

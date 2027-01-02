@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Lilt
+Comment=Show the Spotify lyric you're hearing as your Discord status
+Exec=lilt
+Icon=lilt
+Terminal=false
+Categories=Audio;AudioVideo;Utility;Network;
+StartupNotify=false

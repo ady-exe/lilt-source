@@ -56,6 +56,13 @@
     shortcutSelects: document.querySelectorAll('select[data-shortcut]'),
     startupToggle: byId('startup-toggle'),
     startupNote: byId('startup-note'),
+    startupLabel: byId('startup-label'),
+    linuxDesktopNote: byId('linux-desktop-note'),
+    openOnPlayRow: byId('open-on-play-row'),
+    miniPlayerRow: byId('mini-player-row'),
+    notifyTrackRow: byId('notify-track-row'),
+    shortcutSection: byId('shortcut-section'),
+    shortcutList: byId('shortcut-list'),
     presenceToggle: byId('presence-toggle'),
     presenceSettingNote: byId('presence-setting-note'),
     quitLilt: byId('quit-lilt'),
@@ -542,6 +549,7 @@
     var current = update.currentVersion || state.version || '';
     var latest = update.latestVersion || '';
     var progress = Number(update.progress) || 0;
+    var manualOnly = Boolean(update.manualOnly);
     var showPill = status === 'available' || status === 'downloading' || status === 'ready' || status === 'installing';
     var pillText = '';
     var pillLabel = 'Update';
@@ -573,7 +581,11 @@
       detail = 'You have the newest version.';
     } else if (status === 'available') {
       title = 'Lilt ' + latest + ' is available';
-      detail = update.error ? update.error : 'Download and install without losing your settings or statistics.';
+      detail = update.error
+        ? update.error
+        : manualOnly
+          ? 'Download the latest package from the release page. Your settings and statistics are kept.'
+          : 'Download and install without losing your settings or statistics.';
     } else if (status === 'downloading') {
       title = 'Downloading Lilt ' + latest + '…';
       detail = progress + '% downloaded. The file is verified before it is installed.';
@@ -602,7 +614,7 @@
     el.updateCheck.disabled = working;
     el.updateCheck.textContent = updateBusy === 'check' || status === 'checking' ? 'Checking…' : status === 'error' ? 'Try again' : 'Check for updates';
 
-    el.updateDownload.hidden = status !== 'available';
+    el.updateDownload.hidden = status !== 'available' || manualOnly;
     el.updateDownload.disabled = updateBusy !== '';
     el.updateDownload.textContent = updateBusy === 'download' ? 'Downloading…' : 'Download update';
 
@@ -613,6 +625,7 @@
     var hasRelease = Boolean(update.releaseUrl && latest && compareVersions(latest, current) > 0);
     el.updateReleaseLink.hidden = !hasRelease;
     if (hasRelease) el.updateReleaseLink.href = update.releaseUrl;
+    el.updateReleaseLink.textContent = hasRelease && manualOnly ? 'Download from GitHub' : 'Release notes';
 
     if (showPill && latest && updateToastShown !== latest) {
       updateToastShown = latest;
@@ -623,17 +636,31 @@
   function renderSettings() {
     var config = state.config;
     var startup = state.startup || { available: false, enabled: false };
+    var linux = state.platform === 'linux';
     el.setupCard.hidden = Boolean(config.discordClientId);
 
+    el.startupLabel.textContent = linux ? 'Start with Linux' : 'Start with Windows';
     el.startupToggle.disabled = !startup.available || startupBusy;
     el.startupToggle.textContent = !startup.available ? 'Unavailable' : startupBusy ? 'Saving…' : startup.enabled ? 'On' : 'Off';
     el.startupToggle.setAttribute('aria-checked', startup.enabled ? 'true' : 'false');
     el.startupToggle.dataset.on = startup.enabled ? 'true' : 'false';
     el.startupNote.textContent = startup.available
-      ? startup.enabled
-        ? 'Starts hidden in the tray when you sign in.'
-        : 'Open hidden in the tray when you sign in.'
-      : 'Available in the Lilt desktop app.';
+      ? linux
+        ? startup.enabled
+          ? 'Starts in the background when you sign in.'
+          : 'Start in the background when you sign in.'
+        : startup.enabled
+          ? 'Starts hidden in the tray when you sign in.'
+          : 'Open hidden in the tray when you sign in.'
+      : linux
+        ? 'Available in the installed Linux package.'
+        : 'Available in the Lilt desktop app.';
+    if (el.linuxDesktopNote) el.linuxDesktopNote.hidden = !linux;
+    if (el.openOnPlayRow) el.openOnPlayRow.hidden = linux;
+    if (el.miniPlayerRow) el.miniPlayerRow.hidden = linux;
+    if (el.notifyTrackRow) el.notifyTrackRow.hidden = linux;
+    if (el.shortcutSection) el.shortcutSection.hidden = linux;
+    if (el.shortcutList) el.shortcutList.hidden = linux;
 
     if (document.activeElement !== el.prefOpenOnPlay) el.prefOpenOnPlay.checked = Boolean(config.openOnPlay);
     if (document.activeElement !== el.prefMiniPlayer) el.prefMiniPlayer.checked = Boolean(config.miniPlayer);
@@ -1596,7 +1623,7 @@
       target: '#connections-form',
       kicker: '3 of 4',
       title: 'Connect Discord',
-      text: 'Paste your Discord Application ID here. Beside it are the desktop controls: Start with Windows, Discord presence, reconnects, Open in browser and Quit Lilt.',
+      text: 'Paste your Discord Application ID here. Beside it are the desktop controls: Start with Windows (or Start with Linux), Discord presence, reconnects, Open in browser and Quit Lilt.',
     },
     {
       tab: 'settings',
@@ -1950,7 +1977,16 @@
       .then(function (result) {
         startupBusy = false;
         receive(result);
-        showToast(wanted ? 'Lilt will start with Windows, hidden in the tray.' : 'Lilt will not start with Windows any more.', 'ok');
+        showToast(
+          wanted
+            ? state.platform === 'linux'
+              ? 'Lilt will start in the background when you sign in.'
+              : 'Lilt will start with Windows, hidden in the tray.'
+            : state.platform === 'linux'
+              ? 'Lilt will not start at login any more.'
+              : 'Lilt will not start with Windows any more.',
+          'ok',
+        );
       })
       .catch(function (error) {
         startupBusy = false;

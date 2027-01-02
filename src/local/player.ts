@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Log } from '../log.ts';
 import type { PlaybackAction, PlaybackSnapshot, PlayerUpdate, SpotifyStatus } from '../types.ts';
 import { HELPER_STOPPED_MESSAGE, NativeMediaProcess } from './media.ts';
@@ -346,12 +347,49 @@ function anchorKeyOf(sample: SmtcSample): string {
   return [sample.title, sample.artist, sample.durationMs, sample.rawPositionMs, sample.timelineUpdatedAt].join('|');
 }
 
-function defaultPlaybackSource(log?: Log): PlaybackSource {
-  const helper = process.env.LILT_MEDIA_HELPER;
-  if (process.platform === 'win32' && helper && existsSync(helper)) {
-    return new NativeMediaProcess({ helperPath: helper, log });
+class UnavailablePlaybackSource implements PlaybackSource {
+  private readonly message: string;
+
+  constructor(message: string) {
+    this.message = message;
   }
-  return new SmtcProcess({ log });
+
+  start(handlers: PlaybackSourceHandlers): void {
+    handlers.onError(this.message);
+  }
+
+  stop(): void {}
+
+  seek(): Promise<void> {
+    return Promise.reject(new Error(this.message));
+  }
+
+  control(): Promise<void> {
+    return Promise.reject(new Error(this.message));
+  }
+}
+
+/** Pick the playback backend for this platform. */
+export function defaultPlaybackSource(log?: Log): PlaybackSource {
+  const helper = process.env.LILT_MEDIA_HELPER;
+  if (process.platform === 'win32') {
+    if (helper && existsSync(helper)) {
+      return new NativeMediaProcess({ helperPath: helper, log, platformName: 'Windows' });
+    }
+    return new SmtcProcess({ log });
+  }
+  if (process.platform === 'linux') {
+    const linuxHelper = helper && existsSync(helper)
+      ? helper
+      : join(dirname(process.execPath), 'lilt-media');
+    if (existsSync(linuxHelper)) {
+      return new NativeMediaProcess({ helperPath: linuxHelper, log, platformName: 'Linux' });
+    }
+    return new UnavailablePlaybackSource(
+      'The Linux media helper (lilt-media) was not found. Run Lilt from the Linux release package, or build the helper from source with "npm run build:linux-media".',
+    );
+  }
+  return new UnavailablePlaybackSource('Spotify playback reading is only supported on Windows and Linux right now.');
 }
 
 /**

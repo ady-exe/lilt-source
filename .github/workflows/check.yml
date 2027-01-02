@@ -3,10 +3,12 @@ name: Check
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
-  test:
+  windows:
+    name: Windows tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +18,46 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+
+  linux:
+    name: Linux tests and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Linux build and media-test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libglib2.0-dev dbus dbus-x11 python3-gi gir1.2-glib-2.0
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Unit and integration tests (with a D-Bus session)
+        run: dbus-run-session -- npm test
+      - run: npm run build:linux-media
+      - name: MPRIS helper integration test
+        run: dbus-run-session -- node test/linux/mpris-helper-test.mjs
+      - name: Build Linux package
+        run: npm run package:linux
+      - name: Smoke-test the packaged binary and archive
+        run: |
+          set -eu
+          tar -tzf dist/Lilt-linux-x64.tar.gz > /tmp/lilt-tar-contents.txt
+          cat /tmp/lilt-tar-contents.txt
+          rm -rf /tmp/lilt-package-test
+          mkdir -p /tmp/lilt-package-test
+          tar -xzf dist/Lilt-linux-x64.tar.gz -C /tmp/lilt-package-test
+          test -x /tmp/lilt-package-test/lilt-linux-x64/lilt
+          test -x /tmp/lilt-package-test/lilt-linux-x64/lilt-bin
+          test -x /tmp/lilt-package-test/lilt-linux-x64/lilt-media
+          /tmp/lilt-package-test/lilt-linux-x64/lilt --version
+          /tmp/lilt-package-test/lilt-linux-x64/lilt --help | head -n 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lilt-linux-x64
+          path: |
+            dist/Lilt-linux-x64.tar.gz
+            dist/Lilt-linux-x64.tar.gz.sha256
+          if-no-files-found: error

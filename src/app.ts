@@ -102,7 +102,7 @@ export interface LiltAppOptions {
   fetchImpl?: typeof fetch;
   nowMonotonic?: () => number;
   nowEpoch?: () => number;
-  /** Where playback samples come from. Defaults to the Windows SMTC helper. */
+  /** Where playback samples come from. Defaults to the platform media helper (SMTC/MPRIS). */
   playbackSource?: PlaybackSource;
   /** Called (on the next turn) after the desktop app asks Lilt to quit. */
   onQuitRequested?: () => void;
@@ -119,6 +119,7 @@ export const RESET_SCOPES: readonly ResetScope[] = ['statistics', 'logs', 'every
 
 export interface DashboardState {
   version: string;
+  platform: NodeJS.Platform;
   dataDir: string;
   logPath: string;
   statisticsPath: string;
@@ -150,7 +151,7 @@ export interface DashboardState {
   diagnostics: DiagnosticsReport;
   /** The separate safety-copy folder (Documents\Lilt Backups by default). */
   backupDir: string;
-  /** Per-user Start with Windows entry, shared with the tray menu. */
+  /** Per-user autostart entry (Windows Run key or Linux XDG autostart). */
   startup: StartupStatus;
   /** In-app update checker and downloader. */
   update: UpdateState;
@@ -558,13 +559,14 @@ export class LiltApp {
   }
 
   private setStartup(input: unknown): StartupStatus {
+    const label = process.platform === 'linux' ? 'Start at login' : 'Start with Windows';
     if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-      throw new UserError('Send the Start with Windows choice as a JSON object.');
+      throw new UserError(`Send the ${label} choice as a JSON object.`);
     }
     const enabled = (input as Record<string, unknown>).enabled;
-    if (typeof enabled !== 'boolean') throw new UserError('Start with Windows must be true or false.');
+    if (typeof enabled !== 'boolean') throw new UserError(`${label} must be true or false.`);
     const status = this.startup.setEnabled(enabled);
-    this.log.info(enabled ? 'Start with Windows enabled.' : 'Start with Windows disabled.');
+    this.log.info(`${label} ${enabled ? 'enabled' : 'disabled'}.`);
     return status;
   }
 
@@ -1100,6 +1102,7 @@ export class LiltApp {
 
     return {
       version: APP_VERSION,
+      platform: process.platform,
       dataDir: this.store.dir,
       logPath: this.store.logPath,
       statisticsPath: this.store.statsPath,
