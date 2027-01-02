@@ -112,13 +112,19 @@ function probeMpris(helperPath: string): Promise<DoctorCheck> {
   return new Promise((resolve) => {
     let settled = false;
     let buffer = '';
-    const child = spawn(helperPath, ['--poll', '150'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // Keep stdin open: the helper treats EOF on stdin as "the app went away".
+    const child = spawn(helperPath, ['--poll', '150'], { stdio: ['pipe', 'pipe', 'pipe'] });
     const finish = (check: DoctorCheck): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       child.stdout?.removeAllListeners();
       child.removeAllListeners();
+      try {
+        child.stdin?.end();
+      } catch {
+        // already closed
+      }
       try {
         child.kill('SIGTERM');
       } catch {
