@@ -97,18 +97,24 @@ for (const name of ['lilt', 'install.sh', 'uninstall.sh']) {
 }
 for (const name of ['lilt.desktop', 'README-linux.txt']) {
   copyFileSync(join(linuxFiles, name), join(outDir, name));
+  chmodSync(join(outDir, name), 0o644);
 }
 copyFileSync(resolve(root, 'build', 'lilt-media'), join(outDir, 'lilt-media'));
 chmodSync(join(outDir, 'lilt-media'), 0o755);
 copyFileSync(resolve(root, 'assets', 'icon.svg'), join(outDir, 'lilt.svg'));
+chmodSync(join(outDir, 'lilt.svg'), 0o644);
 copyFileSync(resolve(root, 'LICENSE'), join(outDir, 'LICENSE'));
+chmodSync(join(outDir, 'LICENSE'), 0o644);
 
 // Node's distribution LICENSE carries the Node runtime's MIT license and the
 // notices for the third-party components compiled into the official binary.
 const nodeRoot = resolve(dirname(process.execPath), '..');
 const nodeLicenseCandidates = [join(nodeRoot, 'LICENSE'), join(dirname(process.execPath), 'LICENSE')];
 const nodeLicense = nodeLicenseCandidates.find((candidate) => existsSync(candidate));
-if (nodeLicense) copyFileSync(nodeLicense, join(outDir, 'NODE-LICENSE.txt'));
+if (nodeLicense) {
+  copyFileSync(nodeLicense, join(outDir, 'NODE-LICENSE.txt'));
+  chmodSync(join(outDir, 'NODE-LICENSE.txt'), 0o644);
+}
 const notices = [
   'THIRD-PARTY NOTICES',
   '===================',
@@ -124,7 +130,7 @@ const notices = [
   'Lilt itself is licensed under the MIT License (see LICENSE).',
   '',
 ].join('\n');
-writeFileSync(join(outDir, 'THIRD-PARTY-NOTICES.txt'), notices, 'utf8');
+writeFileSync(join(outDir, 'THIRD-PARTY-NOTICES.txt'), notices, { encoding: 'utf8', mode: 0o644 });
 
 step('Writing the tar.gz archive');
 run('tar', ['-czf', join(distDir, archiveName), '-C', distDir, folderName]);
