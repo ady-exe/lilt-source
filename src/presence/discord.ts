@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
-import { join } from 'node:path';
+import { posix } from 'node:path';
 import type { Log } from '../log.ts';
 import type { DiscordStatus } from '../types.ts';
 import type { ActivityPayload } from './activity.ts';
@@ -57,16 +57,47 @@ export function decodeFrames(buffer: Buffer): { frames: DecodedFrame[]; rest: Bu
   return { frames, rest: buffer.subarray(offset) };
 }
 
+/**
+ * Candidate Unix IPC socket prefixes on Linux/macOS: native Discord in the
+ * runtime directory, Flatpak Discord app directories, Snap Discord and the
+ * traditional /tmp fallback. Deduplicated in priority order.
+ */
+export function defaultPipePrefixes(
+  options: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {},
+): string[] {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  if (platform === 'win32') return ['\\\\.\\pipe\\discord-ipc-'];
+  const prefixes: string[] = [];
+  const add = (prefix: string): void => {
+    if (prefix && !prefixes.includes(prefix)) prefixes.push(prefix);
+  };
+  const xdg = env.XDG_RUNTIME_DIR;
+  if (xdg) add(posix.join(xdg, 'discord-ipc-'));
+  if (env.TMPDIR) add(posix.join(env.TMPDIR, 'discord-ipc-'));
+  if (platform === 'linux' && xdg) {
+    for (const app of ['com.discordapp.Discord', 'com.discordapp.DiscordCanary', 'com.discordapp.DiscordPTB']) {
+      add(posix.join(xdg, 'app', app, 'discord-ipc-'));
+    }
+    for (const snap of ['snap.discord', 'snap.discord-canary']) {
+      add(posix.join(xdg, snap, 'discord-ipc-'));
+    }
+  }
+  add('/tmp/discord-ipc-');
+  return prefixes;
+}
+
+/** The first/default Discord IPC prefix for backward compatibility. */
 export function defaultPipePrefix(): string {
-  if (process.platform === 'win32') return '\\\\.\\pipe\\discord-ipc-';
-  const base = process.env.XDG_RUNTIME_DIR || process.env.TMPDIR || '/tmp';
-  return join(base, 'discord-ipc-');
+  return defaultPipePrefixes()[0] ?? '/tmp/discord-ipc-';
 }
 
 export interface DiscordIpcOptions {
   log?: Log;
   /** Override for tests, e.g. "\\\\.\\pipe\\my-test-". The pipe number is appended. */
   pipePrefix?: string;
+  /** Full list of candidate prefixes to scan in order (defaults to platform paths). */
+  pipePrefixes?: string[];
   pipeCount?: number;
   /** How long to wait for Discord to answer the handshake. */
   handshakeTimeoutMs?: number;
@@ -99,7 +130,7 @@ function errorMessageFrom(payload: unknown): string | null {
 export class DiscordIpc extends EventEmitter {
   private readonly clientId: string;
   private readonly log: Log | null;
-  private readonly pipePrefix: string;
+  private readonly pipePrefixes: string[];
   private readonly pipeCount: number;
   private readonly handshakeTimeoutMs: number;
   private readonly retryDelayMs: number;
@@ -119,7 +150,8 @@ export class DiscordIpc extends EventEmitter {
     super();
     this.clientId = clientId;
     this.log = options.log ?? null;
-    this.pipePrefix = options.pipePrefix ?? defaultPipePrefix();
+    this.pipePrefixes =
+      options.pipePrefixes ?? (options.pipePrefix ? [options.pipePrefix] : defaultPipePrefixes());
     this.pipeCount = options.pipeCount ?? 10;
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 5000;
     this.retryDelayMs = options.retryDelayMs ?? 5000;
@@ -204,10 +236,12 @@ export class DiscordIpc extends EventEmitter {
   }
 
   private async openPipe(): Promise<net.Socket | null> {
-    for (let index = 0; index < this.pipeCount; index++) {
-      const path = `${this.pipePrefix}${index}`;
-      const socket = await this.tryPipe(path);
-      if (socket) return socket;
+    for (const prefix of this.pipePrefixes) {
+      for (let index = 0; index < this.pipeCount; index++) {
+        const path = `${prefix}${index}`;
+        const socket = await this.tryPipe(path);
+        if (socket) return socket;
+      }
     }
     return null;
   }

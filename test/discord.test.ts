@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { silentLog } from '../src/log.ts';
-import { DiscordIpc, decodeFrames, encodeFrame, type DecodedFrame } from '../src/presence/discord.ts';
+import {
+  defaultPipePrefixes,
+  DiscordIpc,
+  decodeFrames,
+  encodeFrame,
+  type DecodedFrame,
+} from '../src/presence/discord.ts';
 import type { DiscordStatus } from '../src/types.ts';
 import { makeTestPipePrefix, sleep, waitFor } from './helpers.ts';
 
@@ -123,6 +132,64 @@ test('encodeFrame and decodeFrames handle partial streams, bad JSON and oversize
   oversized.writeUInt32LE(16 * 1024 * 1024 + 1, 4);
   assert.throws(() => decodeFrames(oversized), /oversized frame/);
 });
+
+test('defaultPipePrefixes covers native, Flatpak and Snap Discord sockets', () => {
+  const linux = defaultPipePrefixes({
+    platform: 'linux',
+    env: { XDG_RUNTIME_DIR: '/run/user/1000', TMPDIR: '/var/tmp' },
+  });
+  assert.deepEqual(linux, [
+    '/run/user/1000/discord-ipc-',
+    '/var/tmp/discord-ipc-',
+    '/run/user/1000/app/com.discordapp.Discord/discord-ipc-',
+    '/run/user/1000/app/com.discordapp.DiscordCanary/discord-ipc-',
+    '/run/user/1000/app/com.discordapp.DiscordPTB/discord-ipc-',
+    '/run/user/1000/snap.discord/discord-ipc-',
+    '/run/user/1000/snap.discord-canary/discord-ipc-',
+    '/tmp/discord-ipc-',
+  ]);
+  assert.deepEqual(defaultPipePrefixes({ platform: 'linux', env: {} }), ['/tmp/discord-ipc-']);
+  assert.deepEqual(defaultPipePrefixes({ platform: 'linux', env: { TMPDIR: '/tmp' } }), ['/tmp/discord-ipc-']);
+  assert.deepEqual(defaultPipePrefixes({ platform: 'win32', env: {} }), ['\\\\.\\pipe\\discord-ipc-']);
+});
+
+test(
+  'DiscordIpc finds a Flatpak Discord socket through the default Linux candidates',
+  { skip: process.platform !== 'linux' },
+  async (t: TestContext) => {
+    const base = mkdtempSync(join(tmpdir(), 'lilt-flatpak-ipc-'));
+    const runtime = join(base, 'run');
+    const socketDir = join(runtime, 'app', 'com.discordapp.Discord');
+    mkdirSync(socketDir, { recursive: true });
+    const previousRuntime = process.env.XDG_RUNTIME_DIR;
+    const previousTmp = process.env.TMPDIR;
+    process.env.XDG_RUNTIME_DIR = runtime;
+    process.env.TMPDIR = join(base, 'empty-tmp');
+    const server = await listenPipe(join(socketDir, 'discord-ipc-0'), (frame, socket) => {
+      if (frame.op === OP_HANDSHAKE) sendReady(socket);
+    });
+    const ipc = new DiscordIpc(CLIENT_ID, {
+      log: silentLog,
+      pipeCount: 2,
+      retryDelayMs: 25,
+      handshakeTimeoutMs: 800,
+      pipeOpenTimeoutMs: 150,
+    });
+    t.after(async () => {
+      ipc.removeAllListeners();
+      ipc.stop();
+      if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
+      else process.env.XDG_RUNTIME_DIR = previousRuntime;
+      if (previousTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmp;
+      await server.close();
+      rmSync(base, { recursive: true, force: true });
+    });
+    ipc.start();
+    await waitFor(() => ipc.getStatus().connected, 'Flatpak Discord READY');
+    assert.equal(ipc.getStatus().user, 'Tester');
+  },
+);
 
 test('DiscordIpc handshakes, sends activities, answers pings and reconnects', async (t: TestContext) => {
   const pipe = makeTestPipePrefix('flow');

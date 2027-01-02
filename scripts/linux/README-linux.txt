@@ -15,17 +15,24 @@ and adds a Lilt entry to your applications menu. You can also run ./lilt
 straight from the unpacked folder without installing.
 
 Requirements:
-  - x86_64 Linux with a running D-Bus session bus and glib2.0/gio runtime
-    (libglib2.0-0 / glib2 on virtually every desktop distribution)
+  - x86_64 Linux with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+,
+    Fedora 36+ and similar). The Linux helper is built on an Ubuntu 22.04
+    baseline and CI checks that no bundled binary needs a newer GLIBC.
+  - A running D-Bus session bus and glib2.0/gio runtime (libglib2.0-0 / glib
+    on virtually every desktop distribution)
   - The Spotify desktop app for Linux (its MPRIS interface)
-  - The Discord desktop app for Linux (or a Discord client exposing
-    discord-ipc in $XDG_RUNTIME_DIR or /tmp)
+  - The Discord desktop app for Linux (native, Flatpak or Snap; the launcher
+    checks native $XDG_RUNTIME_DIR/discord-ipc-*, Flatpak
+    $XDG_RUNTIME_DIR/app/com.discordapp.Discord*/discord-ipc-*, Snap paths and
+    /tmp). Other Discord-based clients need to expose a socket in one of those
+    locations.
   - A default browser and xdg-open
 
 Usage:
   lilt              Start Lilt (or just open the dashboard if already running)
   lilt --no-open    Start in the background without opening the browser
   lilt --stop       Stop a running Lilt
+  lilt --doctor     Check the missing pieces (helper, D-Bus/MPRIS, Discord, browser)
   lilt --version    Print the version
   lilt --help       Show the options
 
@@ -57,12 +64,18 @@ Uninstall:
   backups. Delete the two data folders above to remove those too.
 
 Troubleshooting:
+  - Run `lilt --doctor` first: it reports whether the helper, D-Bus/MPRIS,
+    Discord IPC sockets, xdg-open and autostart are available.
   - "Linux media helper not found": run Lilt using the bundled ./lilt launcher
     (not lilt-bin directly), or reinstall the package so lilt-media sits beside
     lilt-bin.
   - Spotify not detected: make sure the Spotify desktop app is playing and its
     MPRIS interface is reachable (try `playerctl -l` if you have playerctl;
     `busctl --user list | grep org.mpris.MediaPlayer2.spotify` otherwise).
+    Flatpak Spotify is expected to expose the same MPRIS interface on the
+    session bus; this has not yet been tested on a physical Linux desktop.
   - Discord not detected: make sure the Discord desktop app is running; Lilt
-    looks for $XDG_RUNTIME_DIR/discord-ipc-0..9 (or /tmp/discord-ipc-*).
+    looks for native, Flatpak and Snap Discord sockets under $XDG_RUNTIME_DIR
+    and /tmp. If using another Discord client, expose its socket in one of
+    those locations.
   - Logs: ~/.config/lilt/lilt.log

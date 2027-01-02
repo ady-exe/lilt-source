@@ -21,7 +21,9 @@ jobs:
 
   linux:
     name: Linux tests and package
-    runs-on: ubuntu-latest
+    # Build on the oldest supported baseline so lilt-media does not pick up
+    # newer GLIBC symbol versions than Ubuntu 22.04 / Debian 12 provide.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,6 +57,23 @@ jobs:
           /tmp/lilt-package-test/lilt-linux-x64/lilt --version
           /tmp/lilt-package-test/lilt-linux-x64/lilt --help | head -n 5
           dbus-run-session -- node test/linux/package-smoke.mjs /tmp/lilt-package-test/lilt-linux-x64
+      - name: Test installer, autostart and uninstaller
+        run: dbus-run-session -- node test/linux/install-test.mjs /tmp/lilt-package-test/lilt-linux-x64
+      - name: Verify GLIBC compatibility baseline (2.35)
+        run: |
+          set -eu
+          baseline=2.35
+          for binary in build/lilt-media /tmp/lilt-package-test/lilt-linux-x64/lilt-bin; do
+            echo "== $binary =="
+            max=$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -n 1)
+            echo "highest required GLIBC symbol: ${max:-none}"
+            if [ -z "$max" ]; then continue; fi
+            highest=$(printf '%s\n%s\n' "$baseline" "$max" | sort -V | tail -n 1)
+            if [ "$highest" != "$baseline" ]; then
+              echo "ERROR: $binary requires GLIBC_$max, above baseline GLIBC_$baseline"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: Lilt-linux-x64

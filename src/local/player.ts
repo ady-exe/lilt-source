@@ -369,6 +369,17 @@ class UnavailablePlaybackSource implements PlaybackSource {
   }
 }
 
+/** Locate the Linux MPRIS helper the same way the playback source does. */
+export function findLinuxMediaHelper(): string | null {
+  const helper = process.env.LILT_MEDIA_HELPER;
+  const candidates = [
+    helper && existsSync(helper) ? helper : '',
+    join(dirname(process.execPath), 'lilt-media'),
+    join(process.cwd(), 'build', 'lilt-media'),
+  ];
+  return candidates.find((candidate) => candidate.length > 0 && existsSync(candidate)) ?? null;
+}
+
 /** Pick the playback backend for this platform. */
 export function defaultPlaybackSource(log?: Log): PlaybackSource {
   const helper = process.env.LILT_MEDIA_HELPER;
@@ -379,12 +390,7 @@ export function defaultPlaybackSource(log?: Log): PlaybackSource {
     return new SmtcProcess({ log });
   }
   if (process.platform === 'linux') {
-    const candidates = [
-      helper && existsSync(helper) ? helper : '',
-      join(dirname(process.execPath), 'lilt-media'),
-      join(process.cwd(), 'build', 'lilt-media'),
-    ];
-    const linuxHelper = candidates.find((candidate) => candidate.length > 0 && existsSync(candidate));
+    const linuxHelper = findLinuxMediaHelper();
     if (linuxHelper) {
       return new NativeMediaProcess({ helperPath: linuxHelper, log, platformName: 'Linux' });
     }

@@ -66,6 +66,13 @@ try {
   assert.equal(typeof state.dashboardUrl, 'string');
   assert.equal(typeof state.diagnostics, 'object');
 
+  const doctor = spawnSync(launcher, ['--doctor'], { env, encoding: 'utf8', timeout: 15_000 });
+  assert.equal(doctor.status, 0, `lilt --doctor failed:\n${doctor.stdout}\n${doctor.stderr}`);
+  assert.match(doctor.stdout, /^\[ok\] Linux media helper:/m);
+  assert.match(doctor.stdout, /^\[ok\] D-Bus session:/m);
+  assert.match(doctor.stdout, /^\[warn\] Spotify MPRIS:/m);
+  assert.match(doctor.stdout, /^\[warn\] Discord IPC:/m);
+
   const stopped = spawnSync(launcher, ['--stop'], { env, encoding: 'utf8', timeout: 15_000 });
   assert.equal(stopped.status, 0, `lilt --stop failed:\n${stopped.stdout}\n${stopped.stderr}`);
   for (let i = 0; i < 60 && host.exitCode === null; i++) await sleep(100);

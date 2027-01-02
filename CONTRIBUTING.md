@@ -11,7 +11,7 @@ On Windows you need Windows 10/11, Node.js 24+ and the .NET Framework 4.x C# com
 
 ```powershell
 npm ci
-npm run check              # TypeScript typecheck + 210 tests (C# artwork policy tests run on Windows)
+npm run check              # TypeScript typecheck + 213 tests (C# artwork policy tests run on Windows)
 npm run package            # Windows: dist/Lilt.exe, SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt
 npm run package:linux      # Linux: build/lilt-media + dist/Lilt-linux-x64.tar.gz
 npm run build:linux-media  # Linux helper only
@@ -29,7 +29,7 @@ dbus-run-session -- node test/linux/mpris-helper-test.mjs
 npm run package:linux
 ```
 
-`npm test` compiles and runs `test/artworkPolicyTests.cs` against `src/desktop/ArtworkPolicy.cs` on Windows, so the artwork policy checks run in CI too. On Linux `test/linux/mpris-helper-test.mjs` runs the compiled helper against a mock MPRIS service and `test/linux/package-smoke.mjs` tests the packaged binary/API. The tests do not need a Spotify account, a running Discord client or the internet; only the optional benchmarks use real Spotify playback.
+`npm test` compiles and runs `test/artworkPolicyTests.cs` against `src/desktop/ArtworkPolicy.cs` on Windows, so the artwork policy checks run in CI too. On Linux `test/linux/mpris-helper-test.mjs` runs the compiled helper against a mock MPRIS service, `test/linux/package-smoke.mjs` tests the packaged binary/API/`--doctor`, and `test/linux/install-test.mjs` exercises `install.sh`, autostart and `uninstall.sh`. The tests do not need a Spotify account, a running Discord client or the internet; only the optional benchmarks use real Spotify playback.
 
 ## Making changes
 

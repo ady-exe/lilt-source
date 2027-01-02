@@ -1,5 +1,6 @@
 import logoSvg from '../assets/icon.svg';
 import { LiltApp, resolveDashboardPort } from './app.ts';
+import { runDoctor } from './doctor.ts';
 import { Logger } from './log.ts';
 import { openInBrowser } from './open.ts';
 import { isProcessAlive } from './parent.ts';
@@ -31,6 +32,7 @@ Usage: lilt [options]
 Options:
   --no-open     Start without opening the dashboard in your browser
   --stop, --quit  Stop a running Lilt instance
+  --doctor      Check the media helper, D-Bus/MPRIS, Discord IPC and browser opener
   --version     Print the version
   --help        Show this help
 
@@ -88,6 +90,10 @@ async function main(): Promise<void> {
   }
   if (CLI_ARGS.includes('--stop') || CLI_ARGS.includes('--quit')) {
     process.exitCode = await stopRunningLilt();
+    return;
+  }
+  if (CLI_ARGS.includes('--doctor')) {
+    process.exitCode = await runDoctor();
     return;
   }
 
