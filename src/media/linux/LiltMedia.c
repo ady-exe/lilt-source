@@ -399,6 +399,7 @@ static gboolean call_player_method(GDBusConnection *bus, const char *player, con
         MPRIS_PLAYER,
         method,
         parameters,
+        G_VARIANT_TYPE("()"),
         G_DBUS_CALL_FLAGS_NONE,
         2000,
         NULL,
