@@ -26,8 +26,10 @@ Version **2.5.1** is a Linux compatibility hardening follow-up to the 2.5.0 revi
 - **Explicit older-distro baseline.** The Linux package is now built on an
   Ubuntu 22.04 runner (glibc 2.35) instead of `ubuntu-latest`, and CI inspects
   both `lilt-media` and `lilt-bin` with `objdump -T`, failing if any required
-  `GLIBC_*` symbol is newer than **2.35**. The documented minimum is Ubuntu
-  22.04+, Debian 12+, Fedora 36+ and equivalent x86_64 distributions.
+  `GLIBC_*` symbol is newer than **2.35** (the 2.5.1 build measured highest
+  `GLIBC_2.34` for `lilt-media` and `GLIBC_2.28` for `lilt-bin`). The documented
+  minimum is Ubuntu 22.04+, Debian 12+, Fedora 36+ and equivalent x86_64
+  distributions.
 - **Installer/uninstaller test in CI.** `test/linux/install-test.mjs` runs
   `install.sh` under a temporary `HOME`, checks the installed files, launcher
   symlink, desktop entry, icon and `Exec=` path, starts the installed `lilt`,
@@ -39,8 +41,12 @@ Version **2.5.1** is a Linux compatibility hardening follow-up to the 2.5.0 revi
   browser opener and autostart availability with `[ok]`/`[warn]`/`[error]`
   lines. It is checked by the packaged-binary smoke test.
 - **Tests.** 213 tests in 25 files (the real Flatpak-socket connection test is
-  Linux-only). Windows behavior and performance are unchanged from 2.5.0; the
-  Windows exe is rebuilt as 2.5.1 with the same desktop features.
+  Linux-only). Windows behavior is unchanged from 2.5.0 and targets still hold:
+  on 2.5.1, fresh hidden **44.0 MB private WS** / 0.439% of one core; window
+  open **104.1 MB** / 2.800%; after closing **45.9 MB** / 0.614%; 3-minute soak
+  **52.2 MB** / **0.811%** (1.469 CPU-seconds over 181.2 s). `LiltMedia.exe`
+  stayed at 29.8–31.6 MB working set (15.1–17.3 MB private bytes) and the Node
+  backend at 61.5–67.7 MB working set. All Windows targets are met.
 
 Version **2.5.0** adds **Linux support (x86_64)** alongside the Windows desktop app:
 
@@ -306,14 +312,14 @@ Version **2.4.0** is a quality-of-life release for the things you reach for whil
 - **Size and RAM/CPU targets kept.** `dist/Lilt.exe` is **92.7 MB** (88.4 MiB),
   under 100 MB; the widgets are GDI+ drawing and one small hidden hotkey window
   in the existing host process, and both options are off by default. Measured
-  on 2.5.0 with the official benchmark (new options off, Spotify playing):
-  fresh hidden **43.8 MB private WS** and 0.771% of one core; window open
-  **103.1 MB** and 3.006% of one core; after closing **46.1 MB** and 0.230%;
-  after the 3-minute soak **48.3 MB** and **0.483%** of one core (0.875
-  CPU-seconds over 181.1 s). `LiltMedia.exe` stayed at 30.1–30.9 MB working set
-  (15.2–16.4 MB private bytes) and the Node backend at 61.6–64.8 MB working set.
+  on 2.5.1 with the official benchmark (new options off, Spotify playing):
+  fresh hidden **44.0 MB private WS** and 0.439% of one core; window open
+  **104.1 MB** and 2.800% of one core; after closing **45.9 MB** and 0.614%;
+  after the 3-minute soak **52.2 MB** and **0.811%** of one core (1.469
+  CPU-seconds over 181.2 s). `LiltMedia.exe` stayed at 29.8–31.6 MB working set
+  (15.1–17.3 MB private bytes) and the Node backend at 61.5–67.7 MB working set.
   Every target is met: dashboard under 120 MB, tray under 55 MB after the soak,
-  tray CPU under 1%, helper about 30–31 MB, and fresh tray at 43.8 MB. The Node
+  tray CPU under 1%, helper about 30–32 MB, and fresh tray at 44.0 MB. The Node
   backend runs with `NODE_OPTIONS=--max-old-space-size=80` so its heap stays flat
   in long tray sessions (about 3 MB lower in a 160 s comparison).
 
@@ -1325,18 +1331,18 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   `NODE_OPTIONS=--max-old-space-size=80` (its live heap is a few megabytes),
   which keeps its private working set from expanding during a long tray soak
   (about 3 MB lower in a 160 s comparison) without raising CPU. Measured on
-  2.5.0 over all Lilt child processes with the new options off, each state after
-  a 60 s settle: hidden fresh 245.4 MB working set / 110.3 MB private / **43.8
-  MB private working set** (5 processes, 0 WebView2, 0.771% of one core);
-  window open 490.1 / 184.3 / **103.1 MB private WS** (7 processes, 2 WebView2:
-  browser + crashpad, 3.006% of one core); hidden after closing 256.5 / 113.4 /
-  **46.1 MB private WS** (0 WebView2, 0.230% of one core); hidden 3-minute soak
-  259.4 / 116.0 / **48.3 MB private WS** with 0.875 CPU-seconds over 181.1 s
-  (0.483% of one core). `LiltMedia.exe` sat at 30.1–30.9 MB working set /
-  15.2–16.4 MB private bytes and the Node backend at 61.6–64.8 MB working set. All
-  targets are met: dashboard under 120 MB (103.1), tray under 55 MB after the
-  soak (48.3), tray CPU under 1% (0.483%), helper about 30–31 MB, and fresh tray
-  at 43.8 MB. With the mini-player visible the host process has stayed around
+  2.5.1 over all Lilt child processes with the new options off, each state after
+  a 60 s settle: hidden fresh 245.9 MB working set / 111.1 MB private / **44.0
+  MB private working set** (5 processes, 0 WebView2, 0.439% of one core);
+  window open 491.5 / 184.7 / **104.1 MB private WS** (7 processes, 2 WebView2:
+  browser + crashpad, 2.800% of one core); hidden after closing 256.3 / 113.0 /
+  **45.9 MB private WS** (0 WebView2, 0.614% of one core); hidden 3-minute soak
+  263.5 / 121.3 / **52.2 MB private WS** with 1.469 CPU-seconds over 181.2 s
+  (0.811% of one core). `LiltMedia.exe` sat at 29.8–31.6 MB working set /
+  15.1–17.3 MB private bytes and the Node backend at 61.5–67.7 MB working set. All
+  targets are met: dashboard under 120 MB (104.1), tray under 55 MB after the
+  soak (52.2), tray CPU under 1% (0.811%), helper about 30–32 MB, and fresh tray
+  at 44.0 MB. With the mini-player visible the host process has stayed around
   34–37 MB private in testing. `scripts/benchmark.mjs` (`npm run benchmark`)
   reproduces the table in `build/benchmark.json`. The single-process mode is
   outside Edge's normal supported architecture; Lilt mitigates that by only
