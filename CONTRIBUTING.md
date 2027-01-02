@@ -7,24 +7,37 @@ Thanks for helping. Lilt is MIT licensed and contributions are welcome.
 
 ## Development setup
 
-You need Windows 10/11, Node.js 24+ and the .NET Framework 4.x C# compiler that ships with Windows. There is no install step for the app runtime beyond `npm ci` for dev tooling.
+On Windows you need Windows 10/11, Node.js 24+ and the .NET Framework 4.x C# compiler that ships with Windows. On Linux you need Node.js 24+, `gcc`, `pkg-config`, `libglib2.0-dev` (to build the MPRIS helper), and for the helper integration test `dbus`, `dbus-x11`/`dbus-run-session` and `python3-gi`. There is no install step for the app runtime beyond `npm ci` for dev tooling.
 
 ```powershell
 npm ci
-npm run check              # TypeScript typecheck + 206 Node tests (including the C# artwork policy tests)
-npm run package            # builds dist/Lilt.exe, SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt
-npm run benchmark          # optional real-process tray/dashboard RAM+CPU run (needs dist/Lilt.exe and Spotify)
-npm run widget-benchmark   # optional mini-player/notification stress run
+npm run check              # TypeScript typecheck + 210 tests (C# artwork policy tests run on Windows)
+npm run package            # Windows: dist/Lilt.exe, SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt
+npm run package:linux      # Linux: build/lilt-media + dist/Lilt-linux-x64.tar.gz
+npm run build:linux-media  # Linux helper only
+npm run benchmark          # optional Windows tray/dashboard RAM+CPU run (needs dist/Lilt.exe and Spotify)
+npm run widget-benchmark   # optional Windows mini-player/notification stress run
 ```
 
-`npm test` compiles and runs `test/artworkPolicyTests.cs` against `src/desktop/ArtworkPolicy.cs` on Windows, so the artwork policy checks run in CI too. The tests do not need a Spotify account, a running Discord client or the internet; only the optional benchmarks use real Spotify playback.
+```bash
+# On Linux (Ubuntu/Debian package names):
+sudo apt-get install build-essential pkg-config libglib2.0-dev dbus dbus-x11 python3-gi gir1.2-glib-2.0
+npm ci
+npm run build:linux-media
+dbus-run-session -- npm test
+dbus-run-session -- node test/linux/mpris-helper-test.mjs
+npm run package:linux
+```
+
+`npm test` compiles and runs `test/artworkPolicyTests.cs` against `src/desktop/ArtworkPolicy.cs` on Windows, so the artwork policy checks run in CI too. On Linux `test/linux/mpris-helper-test.mjs` runs the compiled helper against a mock MPRIS service and `test/linux/package-smoke.mjs` tests the packaged binary/API. The tests do not need a Spotify account, a running Discord client or the internet; only the optional benchmarks use real Spotify playback.
 
 ## Making changes
 
 - Keep changes focused and consistent with the surrounding code.
 - TypeScript runs directly on Node 24: stick to erasable syntax, explicit `.ts` imports and `import type` for types. `npm run typecheck` must pass.
-- The desktop host and helper are compiled with the .NET Framework C# compiler; keep new C# code compatible with the syntax used in `src/desktop/` (the build does not enable newer language versions).
-- No new runtime dependencies unless there is a strong reason; the distributed app uses Node built-ins, Windows/.NET and the pinned WebView2 SDK.
+- The Windows desktop host and helper are compiled with the .NET Framework C# compiler; keep new C# code compatible with the syntax used in `src/desktop/` (the build does not enable newer language versions).
+- The Linux helper is C11/GIO (`src/media/linux/LiltMedia.c`); build it with `npm run build:linux-media` and keep it warning-clean with `-Wall -Wextra`. The Linux package and browser-dashboard limitations are documented in `README.md` and `scripts/linux/README-linux.txt`.
+- No new runtime dependencies unless there is a strong reason; the distributed app uses Node built-ins, Windows/.NET, the pinned WebView2 SDK on Windows and system GLib/GIO on Linux.
 - Preserve the MIT licence and the authorship/AI disclosure in `README.md` and `important.md`. If AI tools helped with a contribution, say so in the pull request.
 - Do not commit release signing keys, tokens, personal paths, or built artefacts (`dist/`, `build/`, `node_modules/` are ignored).
 

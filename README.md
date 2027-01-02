@@ -15,6 +15,58 @@ can use, modify, share and redistribute it, including commercially, as long as
 the copyright and permission notice are kept. The source code lives at
 [`ady-exe/lilt-source`](https://github.com/ady-exe/lilt-source).
 
+Version **2.5.0** adds **Linux support (x86_64)** alongside the Windows desktop app:
+
+- **Linux playback through MPRIS.** A new native C/GIO helper
+  (`src/media/linux/LiltMedia.c`) reads Spotify from
+  `org.mpris.MediaPlayer2.Player` over D-Bus, finds Spotify's bus name (including
+  instance suffixes), survives Spotify restarts, and prints the same JSON sample
+  protocol as `LiltMedia.exe` every 200 ms. Play/pause, next, previous and
+  `SetPosition` seeking arrive over stdin. `defaultPlaybackSource` uses it on
+  Linux (`LILT_MEDIA_HELPER` or the packaged `lilt-media` beside the binary), so
+  `LocalPlayer`, seek guarding, lyric sync, artwork, Discord IPC and statistics
+  all work unchanged.
+- **Linux package and installer.** `npm run package:linux` builds a single-file
+  `lilt-bin` (Node SEA), the `lilt-media` helper, a `lilt` launcher, a desktop
+  entry and icon, per-user `install.sh`/`uninstall.sh`, README, Node/GIO notices
+  and licences into `dist/Lilt-linux-x64.tar.gz`. The installer needs no root:
+  it copies to `~/.local/share/lilt`, links `~/.local/bin/lilt`, and adds the
+  application-menu entry. Lilt runs its existing dashboard in the default
+  browser on Linux.
+- **Linux autostart and CLI.** Settings → Desktop app shows **Start with Linux**;
+  enabling it writes `~/.config/autostart/lilt.desktop`, which starts
+  `lilt --no-open` in the background at login. `lilt` starts the app or opens
+  the dashboard if it is already running; `lilt --stop` (or `--quit`) stops it
+  cleanly, and `--version`/`--help` are available. Windows-only desktop controls
+  (open-on-play, mini-player, track notifications, global shortcuts) are hidden
+  on Linux and a short note explains why.
+- **Manual updates on Linux.** Update checks still report newer releases and link
+  to the GitHub release page, but the in-app Download/Restart buttons are
+  Windows-only (`manualOnly` in the update state); Linux users download and
+  install the new package manually.
+- **Linux CI validation.** `.github/workflows/check.yml` now runs both Windows
+  and Ubuntu jobs. Ubuntu installs `build-essential`, `pkg-config`,
+  `libglib2.0-dev`, D-Bus and `python3-gi`, runs the unit suite under
+  `dbus-run-session`, compiles `lilt-media`, runs a real D-Bus MPRIS integration
+  test against a mock Spotify service, builds the Linux package, and smoke-tests
+  the packaged binary (`--version`, `--help`, `/api/health`, `/api/state` and
+  `--stop`). The suite is 210 tests in 24 files (the C# policy tests run on
+  Windows; Linux runs the MPRIS helper test separately).
+- **Linux limitations, stated plainly.** The native desktop window, tray icon,
+  mini-player, track-change notifications, global shortcuts and in-app
+  self-updating remain Windows-only. The Linux build is a browser-dashboard app;
+  it needs a D-Bus session, the system GIO/GLib runtime, the Spotify desktop app
+  and the Discord desktop app. It is verified by Linux CI and a mock MPRIS
+  service, not yet on a physical Linux desktop with real Spotify/Discord.
+- **Windows unchanged, targets met.** `dist/Lilt.exe` is 92.7 MB (88.4 MiB).
+  Measured on 2.5.0: fresh hidden **43.8 MB private WS** and 0.771% of one core;
+  window open **103.1 MB** and 3.006% of one core; after closing **46.1 MB** and
+  0.230%; after the 3-minute soak **48.3 MB** and **0.483%** of one core (0.875
+  CPU-seconds over 181.1 s). `LiltMedia.exe` stayed at 30.1–30.9 MB working set
+  (15.2–16.4 MB private bytes) and the Node backend at 61.6–64.8 MB working set.
+  All Windows targets are met. The Linux package/tarball has not been
+  memory-benchmarked on physical hardware; Linux CI checks function and startup.
+
 Version **2.4.5** closes the 2.4.4 review's remaining artwork, testing and distribution-trust items:
 
 - **Check image dimensions before decoding.** `ArtworkPolicy.TryReadDimensions`
@@ -225,14 +277,14 @@ Version **2.4.0** is a quality-of-life release for the things you reach for whil
 - **Size and RAM/CPU targets kept.** `dist/Lilt.exe` is **92.7 MB** (88.4 MiB),
   under 100 MB; the widgets are GDI+ drawing and one small hidden hotkey window
   in the existing host process, and both options are off by default. Measured
-  on 2.4.5 with the official benchmark (new options off, Spotify playing):
-  fresh hidden **42.7 MB private WS** and 0.692% of one core; window open
-  **109.3 MB** and 3.976% of one core; after closing **49.1 MB** and 0.795%;
-  after the 3-minute soak **50.9 MB** and **0.611%** of one core (1.109
-  CPU-seconds over 181.4 s). `LiltMedia.exe` stayed at 28.8–30.6 MB working set
-  (14.5–16.2 MB private bytes) and the Node backend at 56.1–62.9 MB working set.
+  on 2.5.0 with the official benchmark (new options off, Spotify playing):
+  fresh hidden **43.8 MB private WS** and 0.771% of one core; window open
+  **103.1 MB** and 3.006% of one core; after closing **46.1 MB** and 0.230%;
+  after the 3-minute soak **48.3 MB** and **0.483%** of one core (0.875
+  CPU-seconds over 181.1 s). `LiltMedia.exe` stayed at 30.1–30.9 MB working set
+  (15.2–16.4 MB private bytes) and the Node backend at 61.6–64.8 MB working set.
   Every target is met: dashboard under 120 MB, tray under 55 MB after the soak,
-  tray CPU under 1%, helper about 29–31 MB, and fresh tray at 42.7 MB. The Node
+  tray CPU under 1%, helper about 30–31 MB, and fresh tray at 43.8 MB. The Node
   backend runs with `NODE_OPTIONS=--max-old-space-size=80` so its heap stays flat
   in long tray sessions (about 3 MB lower in a 160 s comparison).
 
@@ -475,12 +527,42 @@ console. Enter a **Discord Application ID** in the dashboard, keep the
 **Discord desktop app** running, and play a song in the **Spotify desktop app**
 on the same PC with any Spotify account (free is fine).
 
+### Linux
+
+Requirements: x86_64 Linux with a running D-Bus session, the system GLib/GIO
+runtime (`libglib2.0-0` on Debian/Ubuntu or `glib2` on Fedora/Arch), the
+**Spotify desktop app** for Linux (MPRIS), the **Discord desktop app** for Linux
+(Unix-socket IPC), a default browser and `xdg-open`. For building from source
+you also need Node.js 24+, `gcc`, `pkg-config` and `libglib2.0-dev`; the MPRIS
+integration test additionally uses `dbus`, `dbus-x11`/`dbus-run-session` and
+`python3-gi`.
+
+```bash
+npm install
+npm run build:linux-media   # builds build/lilt-media (GCC + GIO)
+npm start                   # browser dashboard; finds build/lilt-media automatically
+npm run package:linux       # builds dist/Lilt-linux-x64.tar.gz (Linux only)
+npm run test:linux-helper   # optional: mock MPRIS test; run under dbus-run-session
+```
+
+Unpack `dist/Lilt-linux-x64.tar.gz`, then run `./install.sh` and start `lilt`
+(no root needed; it installs to `~/.local/share/lilt`, links
+`~/.local/bin/lilt` and adds a desktop entry). You can also run `./lilt` from
+the unpacked folder. On Linux Lilt opens the dashboard in your browser; the
+Windows tray, mini-player, track notifications, global shortcuts and in-app
+self-updater are not included. `lilt --stop` stops a background instance and
+Settings → Desktop app → **Start with Linux** writes an XDG autostart entry.
+See `scripts/linux/README-linux.txt` (included in the tarball) for the user
+steps and troubleshooting.
+
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `LILT_PORT` | `43820` | Dashboard port. The desktop launcher falls back to the next free port when 43820 is taken, unless `LILT_PORT` is set explicitly. |
-| `LILT_DATA_DIR` | `%APPDATA%\Lilt` | Where `config.json`, `statistics.db`, `lilt.log`, `host.log` and `data-version.json` live. |
-| `LILT_BACKUP_DIR` | `Documents\Lilt Backups` (beside the data folder for an explicit/custom `LILT_DATA_DIR`) | Safety copies of `config.json` and `statistics.db` (plus a previous config copy). |
-| `LILT_UPDATE_DIR` | `%LOCALAPPDATA%\Lilt\updates` | Downloaded, checksum-verified update executables waiting to be installed. |
+| `LILT_DATA_DIR` | `%APPDATA%\Lilt` (Windows), `~/.config/lilt` (Linux) | Where `config.json`, `statistics.db`, `lilt.log`, `host.log` and `data-version.json` live. |
+| `LILT_BACKUP_DIR` | `Documents\Lilt Backups` / `~/.config/lilt-backups` (beside the data folder for an explicit/custom `LILT_DATA_DIR`) | Safety copies of `config.json` and `statistics.db` (plus a previous config copy). |
+| `LILT_UPDATE_DIR` | `%LOCALAPPDATA%\Lilt\updates` (Windows) | Downloaded, checksum-verified update executables waiting to be installed. |
+| `LILT_EXE_PATH` | wrapper path (Linux) / host exe (Windows) | Executable invoked by the Linux XDG autostart entry; set by the packaged `lilt` launcher. |
+| `LILT_MEDIA_HELPER` | `lilt-media` beside the binary (Linux) / extracted helper (Windows) | Override the native media helper path. |
 | `LILT_NO_OPEN` | unset | Set to `1` to stop dev mode opening a browser; the desktop launcher starts hidden in the tray instead. |
 | `LILT_UPDATE_CHECK` | unset | Set to `1` by the desktop host to enable automatic update checks. |
 | `LILT_UPDATE_API_URL` | GitHub Releases API | Override for local updater testing (serves the same release JSON shape). |
@@ -496,27 +578,40 @@ the internal self-updater entry used by the downloaded `Lilt.exe`. A second
 normal launch just brings the existing Lilt window to the front (single
 instance).
 
+Linux launcher flags: `lilt` starts Lilt and opens the dashboard (or opens the
+running dashboard), `--no-open` starts it in the background without a browser
+(used by XDG autostart), `--stop`/`--quit` asks the running instance to stop
+cleanly, and `--version`/`--help` print information. `--browser` and `--tray`
+are Windows-host flags; the Linux package always runs the browser dashboard.
+
 ## Checks
 
 ```powershell
 npm run typecheck  # tsc --noEmit (strict, erasableSyntaxOnly, verbatimModuleSyntax)
-npm test           # 206 tests in 23 files, no network or real Discord/Spotify needed
+npm test           # 210 tests in 24 files, no network or real Discord/Spotify needed
 npm run check      # both
-npm run package    # builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt)
+npm run package    # Windows: builds dist/Lilt.exe (+ SHA256SUMS.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt)
+npm run package:linux  # Linux: builds build/lilt-media and dist/Lilt-linux-x64.tar.gz
+npm run build:linux-media  # Linux helper only (gcc, pkg-config, libglib2.0-dev)
 npm run sign-release  # signs dist/SHA256SUMS.txt with the Ed25519 release key
-npm run benchmark  # optional real-process RAM/CPU run (needs dist/Lilt.exe and the Spotify desktop app)
+npm run benchmark  # optional Windows real-process RAM/CPU run (needs dist/Lilt.exe and the Spotify desktop app)
 npm run widget-benchmark  # optional mini-player/notification leak and stress run (accepts --cycles, --soak-seconds, --track-changes, --isolated-desktop)
 ```
 
 Tests use Node's built-in runner, fake or mocked timers, fake `fetch` functions,
 fake playback sources and child processes, temporary data folders and local named
-pipes that imitate Discord's IPC. `test/artworkPolicy.test.ts` also compiles and
-runs the real C# `ArtworkPolicy` tests with the .NET Framework compiler on
-Windows, so those checks run in CI too. Nothing touches a real Spotify account,
-a real Windows media session or a running Discord client. The live smoke tests
-are the optional benchmarks and manual app checks. `.github/workflows/check.yml`
-runs `npm run check` on windows-latest for pushes and pull requests, and
-`.editorconfig` keeps line endings/spacing consistent between editors.
+pipes/sockets that imitate Discord's IPC. `test/artworkPolicy.test.ts` also
+compiles and runs the real C# `ArtworkPolicy` tests with the .NET Framework
+compiler on Windows, so those checks run in CI too. On Linux,
+`test/linux/mpris-helper-test.mjs` runs the compiled `lilt-media` helper against
+a Python mock MPRIS service under `dbus-run-session`, and
+`test/linux/package-smoke.mjs` starts the packaged binary and checks its local
+API. Nothing touches a real Spotify account, a real media session or a running
+Discord client. `.github/workflows/check.yml` runs both Windows and Ubuntu jobs
+for pushes and pull requests (and uploads the Linux package artifact on `main`
+and version tags); it installs `build-essential`, `pkg-config`,
+`libglib2.0-dev`, `dbus`, `dbus-x11`, `python3-gi` and `gir1.2-glib-2.0` on
+Ubuntu. `.editorconfig` keeps line endings/spacing consistent between editors.
 `CONTRIBUTING.md` and `SECURITY.md` cover contributions and private reports.
 
 ## Releasing
@@ -534,14 +629,21 @@ runs `npm run check` on windows-latest for pushes and pull requests, and
    `dist/THIRD-PARTY-NOTICES.txt`. Use `--skip-icon` to skip the browser/icon
    step; both `--skip-icon` and a failed browser render reuse an existing
    `build/icon.ico` when there is one.
-3. `npm run sign-release` to write `dist/SHA256SUMS.txt.sig` using the release
-   key embedded in `src/updateSigningKey.ts`.
-4. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
-   source repo, e.g. `git tag v2.4.5`.
-5. Copy the public files to the release repository working copy
-   (`..\lilt-public`), commit and push it, then create the GitHub
-   release `v2.4.5` there and upload `dist/Lilt.exe`, `dist/SHA256SUMS.txt`,
-   `dist/SHA256SUMS.txt.sig`, `dist/LICENSE.txt` and
+3. Build and publish the Linux package. On Linux (or the Ubuntu CI job, which
+   uploads `Lilt-linux-x64` as an artifact), run `npm run package:linux` to
+   produce `dist/Lilt-linux-x64.tar.gz`. The Linux helper test and package smoke
+   test run there too. Add the tarball's hash line (from
+   `dist/Lilt-linux-x64.tar.gz.sha256`) to `dist/SHA256SUMS.txt` next to
+   `Lilt.exe` before signing.
+4. `npm run sign-release` to write `dist/SHA256SUMS.txt.sig` using the release
+   key embedded in `src/updateSigningKey.ts`. The signed manifest covers both
+   `Lilt.exe` and `Lilt-linux-x64.tar.gz`.
+5. Update `README.md`, `guide.md` and `docs/` screenshots, then commit and tag the
+   source repo, e.g. `git tag v2.5.0`.
+6. Copy the public files to the release repository working copy
+   (`..\lilt-public`), commit and push it, then create the GitHub release
+   `v2.5.0` there and upload `dist/Lilt.exe`, `dist/Lilt-linux-x64.tar.gz`,
+   `dist/SHA256SUMS.txt`, `dist/SHA256SUMS.txt.sig`, `dist/LICENSE.txt` and
    `dist/THIRD-PARTY-NOTICES.txt`.
 
 ### Release signing
@@ -1102,16 +1204,17 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 
 | Path | What it does |
 | --- | --- |
-| `src/main.ts` | Background service entry point: data folder, logger, bundles the UI files as text, starts `LiltApp` (with `onQuitRequested` wired to a clean shutdown), opens the browser in dev mode, probes a busy port to tell a running Lilt from another program, watches `LILT_PARENT_PID` when launched by the desktop host, and handles Ctrl+C/SIGTERM. |
+| `src/main.ts` | Background service entry point: `--version`/`--help`/`--stop`/`--quit` CLI, data folder, logger, bundles the UI files as text, starts `LiltApp` (with `onQuitRequested` wired to a clean shutdown), opens the browser in dev mode, probes a busy port to tell a running Lilt from another program, watches `LILT_PARENT_PID` when launched by the desktop host, and handles Ctrl+C/SIGTERM. |
 | `src/app.ts` | `LiltApp`: wires everything together, owns dashboard state and the host snapshot, the 100 ms presence tick, lyric/artwork/Spotify page loading and retry rules, the six dashboard previews, statistics and backup folder wiring, diagnostics, artwork deferral, seek + playback controls, Spotify reconnect, Start with Windows, update check/download/install/cancel, local data resets, runtime presence pause, and backend methods (`requestQuit`/`requestStop`). |
 | `src/update.ts` | `UpdateService`: GitHub latest-release check (semver comparison, friendly rate-limit/network errors), Ed25519-signed `SHA256SUMS.txt.sig` manifest verification, streamed download with progress, `SHA256SUMS.txt` verification, ready install plan for the host, cancel-install, auto-check scheduling (startup + every 6 h). Never touches user data. |
 | `src/updateSigningKey.ts` | Embedded Ed25519 public key and key id for update manifest verification; the private key lives outside the repo. |
-| `src/startup.ts` | `StartupSetting`: reads the per-user `Run` entry via `reg.exe` (10 s cache) and changes it by invoking the host's `--startup on\|off`. |
+| `src/startup.ts` | `StartupSetting`: Windows reads the per-user `Run` entry via `reg.exe` and changes it through the host's `--startup on\|off`; Linux reads/writes the XDG autostart file `~/.config/autostart/lilt.desktop` (with desktop-entry argument escaping). |
 | `src/parent.ts` | `isProcessAlive(pid)`: process-existence check used by the background service to notice its desktop window is gone (`process.kill(pid, 0)`). |
-| `src/media/Program.cs` | Native `LiltMedia.exe`: low-memory C# WinRT helper for SMTC sampling (200 ms, timeline anchors + controls), stdin commands (`playPause`, `next`, `previous`, `seek`, `quit`), stdout JSON responses, parent check, and a brief GC/finalizer pass every 25 polls (about 5 s) so native WinRT wrappers do not accumulate. |
-| `src/local/media.ts` | `NativeMediaProcess`: spawns/restarts `LiltMedia.exe`, parses samples, matches command replies by id with timeouts, rejects pending commands on helper failure. |
+| `src/media/Program.cs` | Native Windows `LiltMedia.exe`: low-memory C# WinRT helper for SMTC sampling (200 ms, timeline anchors + controls), stdin commands (`playPause`, `next`, `previous`, `seek`, `quit`), stdout JSON responses, parent check, and a brief GC/finalizer pass every 25 polls (about 5 s) so native WinRT wrappers do not accumulate. |
+| `src/media/linux/LiltMedia.c` | Native Linux `lilt-media`: C/GIO MPRIS helper. Finds Spotify's `org.mpris.MediaPlayer2.*` bus name, polls `org.mpris.MediaPlayer2.Player` (200 ms) for status, metadata, position and capabilities, prints the same JSON sample protocol, and handles `playPause`/`next`/`previous`/`SetPosition`/`quit` commands over stdin. Exits with its parent. |
+| `src/local/media.ts` | `NativeMediaProcess`: spawns/restarts `LiltMedia.exe` (Windows) or `lilt-media` (Linux), parses samples, matches command replies by id with timeouts, rejects pending commands on helper failure; platform name is configurable for status messages. |
 | `src/local/smtc.ts` | Embedded PowerShell fallback scripts (poll, one-shot seek/control), JSON line parsers (`parseSmtcLine` with optional timeline/controls, `parseSmtcSeekLine`, `parseSmtcActionLine`), sample → `PlayerUpdate` mapping, initial Spotify search URL builder. |
-| `src/local/player.ts` | `SmtcProcess` (PowerShell fallback: polling spawn/restart, seek/control one-shots), `LocalPlayer` (transport-delay stamping, timeline-anchor clock, seek guard, two-sample jump filter, controls, restart), `PlaybackSource` interface for tests. |
+| `src/local/player.ts` | `SmtcProcess` (Windows PowerShell fallback), `defaultPlaybackSource` (SMTC/MPRIS helper selection; clear unavailable message on unsupported platforms), `LocalPlayer` (transport-delay stamping, timeline-anchor clock, seek guard, two-sample jump filter, controls, restart), `PlaybackSource` interface for tests. |
 | `src/artwork.ts` | Deezer + iTunes Search API lookup, strict `pickDeezerArtwork`/`pickArtwork` matchers (their `titleMatchTier`/`artistMatches` helpers are shared with the Spotify page lookup), `ArtworkService` LRU cache. |
 | `src/spotifyLink.ts` | Keyless Spotify track page lookup: strict `pickDeezerTrack` match on Deezer, BiniLink ISRC / Deezer ID resolution (`pickSpotifyTrackId`, `lookupSpotifyTrackUrl`), `SpotifyLinkService` LRU cache. |
 | `src/types.ts` | Shared types: `Track`, `PlaybackSnapshot`, `PlayerUpdate`, `SpotifyStatus`, `DiscordStatus`, lyrics results. |
@@ -1147,11 +1250,14 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
 | `scripts/build.mjs` | esbuild bundle with HTML/CSS/JS/SVG loaded as text. |
 | `scripts/icon.mjs` | Renders the SVG to PNG with headless Chromium, downscales with `System.Drawing`, writes `build/icon.ico`. |
 | `scripts/webview2.mjs` | Build-time helper: downloads the pinned `Microsoft.Web.WebView2` NuGet package, verifies its SHA-256 and extracts the managed DLLs, x64 loader and licence/notice texts into `build/webview2` (cached; never a runtime download). |
-| `scripts/package.mjs` | Produces the desktop app: bundles, compiles the native C# `LiltMedia.exe` helper, builds the stamped backend SEA, fetches WebView2, compiles and stamps the C# host, embeds backend + media helper + WebView2 resources, and writes `dist/Lilt.exe`, checksums, licence and third-party notices. |
+| `scripts/package.mjs` | Produces the Windows desktop app: bundles, compiles the native C# `LiltMedia.exe` helper, builds the stamped backend SEA, fetches WebView2, compiles and stamps the C# host, embeds backend + media helper + WebView2 resources, and writes `dist/Lilt.exe`, checksums, licence and third-party notices. |
+| `scripts/package-linux.mjs` | Produces the Linux x64 package (Linux only): bundles the backend, builds `lilt-media`, injects the SEA blob into a copy of the Linux Node 24 binary (`lilt-bin`), assembles the `lilt` launcher, desktop entry/icon, install/uninstall scripts, README and licences into `dist/lilt-linux-x64/`, and writes `dist/Lilt-linux-x64.tar.gz` plus `.sha256`. |
+| `scripts/build-linux-media.mjs` | Builds `build/lilt-media` from `src/media/linux/LiltMedia.c` with GCC and `pkg-config gio-2.0`. |
+| `scripts/linux/*` | Linux package files: `lilt` launcher (sets `LILT_EXE_PATH`/`LILT_MEDIA_HELPER`), `lilt.desktop`, per-user `install.sh`/`uninstall.sh`, and `README-linux.txt`. |
 | `scripts/benchmark.mjs` | Optional real-process benchmark (`npm run benchmark`): copies `dist/Lilt.exe` to an isolated folder, measures hidden-fresh, open-window, hidden-after-close and hidden-soak states, sums every Lilt child process's working set, private bytes, private working set and CPU time, and writes `build/benchmark.json`. Accepts `--soak-seconds N`. |
 | `scripts/widget-benchmark.mjs` | Optional native-widget stress benchmark (`npm run widget-benchmark`): runs isolated close/reopen cycles across accents, a mini-player soak and optional real Spotify track changes, samples host and process-tree private working set, CPU, handles and GDI/USER object counts, separates one-time warm-up from steady-state growth after the widgets open, warns about external clicks/dashboard opens, and writes `build/widget-benchmark.json`. Accepts `--cycles N`, `--soak-seconds N`, `--track-changes N` and `--isolated-desktop` (builds and runs `scripts/launch-on-desktop.cs` on a separate Windows desktop for unattended soaks). |
 | `scripts/sign-release.mjs` / `scripts/release-keygen.mjs` | Ed25519 release signing: `npm run sign-release` signs `dist/SHA256SUMS.txt` into `dist/SHA256SUMS.txt.sig` and checks that the private key matches the key id embedded in `src/updateSigningKey.ts`; `npm run release-keygen` creates a key pair for rotation. Private keys stay outside the repo. |
-| `test/*.test.ts` | Unit + integration tests, 206 in 23 files (`desktop.test.ts` guards the manifest, host build, embedded resources, media helper, updater, shell env cleanup, direct tray controls, mini-player/notification/hotkey widgets, playback/update/restart wiring and hide/dispose behaviour; `artworkPolicy.test.ts` compiles and runs the real C# `artworkPolicyTests.cs`; `dashboard.test.ts` checks the five-tab markup, every `byId` target, appearance controls and CSS themes, rich recently played rows, mini-player/notification/shortcut settings, update/settings controls and tab wiring; `config.test.ts` covers appearance, mini-player, notification and shortcut validation/normalisation; `app.test.ts` drives the full flow through HTTP; `appFeatures.test.ts` covers startup, playback controls, host state, reconnect and the update check/download/install/cancel API; `update.test.ts` covers versions, signed-manifest verification, download/checksum/install plan/cancel and errors; `dataSafety.test.ts` covers config mirrors, statistics safety copies/restores and intentional clears; `playbackSync.test.ts` covers timeline anchors, seek guard, jump filter, controls and the native helper protocol; `stats.test.ts` covers play counting, checkpoints, crash recovery, artwork storage/backfill and migration, clear and newer-schema protection; `diagnostics.test.ts`, `log.test.ts`, `planner.test.ts`, `publisher.test.ts`, `spotifyLink.test.ts` and `rateLimit.test.ts` cover the rest). |
+| `test/*.test.ts` | Unit + integration tests, 210 in 24 files (`desktop.test.ts` guards the manifest, host build, embedded resources, media helper, updater, shell env cleanup, direct tray controls, mini-player/notification/hotkey widgets, playback/update/restart wiring and hide/dispose behaviour; `artworkPolicy.test.ts` compiles and runs the real C# `artworkPolicyTests.cs` on Windows; `startup.test.ts` covers Linux XDG autostart; `dashboard.test.ts` checks the five-tab markup, every `byId` target, appearance controls and CSS themes, rich recently played rows, mini-player/notification/shortcut settings, update/settings controls and tab wiring; `config.test.ts` covers appearance, mini-player, notification and shortcut validation/normalisation; `app.test.ts` drives the full flow through HTTP; `appFeatures.test.ts` covers startup, playback controls, host state, reconnect and the update check/download/install/cancel API; `update.test.ts` covers versions, signed-manifest verification, Linux manual-only updates, download/checksum/install plan/cancel and errors; `dataSafety.test.ts` covers config mirrors, statistics safety copies/restores and intentional clears; `playbackSync.test.ts` covers timeline anchors, seek guard, jump filter, controls and the native helper protocol; `stats.test.ts` covers play counting, checkpoints, crash recovery, artwork storage/backfill and migration, clear and newer-schema protection; `diagnostics.test.ts`, `log.test.ts`, `planner.test.ts`, `publisher.test.ts`, `spotifyLink.test.ts` and `rateLimit.test.ts` cover the rest). `test/linux/mpris-helper-test.mjs` and `test/linux/package-smoke.mjs` are Linux-only helpers run in CI. |
 | `docs/` | Screenshots used by the public README and guide. |
 
 ## Design notes
@@ -1180,18 +1286,18 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   `NODE_OPTIONS=--max-old-space-size=80` (its live heap is a few megabytes),
   which keeps its private working set from expanding during a long tray soak
   (about 3 MB lower in a 160 s comparison) without raising CPU. Measured on
-  2.4.5 over all Lilt child processes with the new options off, each state after
-  a 60 s settle: hidden fresh 166.1 MB working set / 110.2 MB private / **42.7
-  MB private working set** (5 processes, 0 WebView2, 0.692% of one core);
-  window open 424.6 / 192.2 / **109.3 MB private WS** (7 processes, 2 WebView2:
-  browser + crashpad, 3.976% of one core); hidden after closing 182.6 / 118.3 /
-  **49.1 MB private WS** (0 WebView2, 0.795% of one core); hidden 3-minute soak
-  185.7 / 120.0 / **50.9 MB private WS** with 1.109 CPU-seconds over 181.4 s
-  (0.611% of one core). `LiltMedia.exe` sat at 28.8–30.6 MB working set /
-  14.5–16.2 MB private bytes and the Node backend at 56.1–62.9 MB working set. All
-  targets are met: dashboard under 120 MB (109.3), tray under 55 MB after the
-  soak (50.9), tray CPU under 1% (0.611%), helper about 29–31 MB, and fresh tray
-  at 42.7 MB. With the mini-player visible the host process has stayed around
+  2.5.0 over all Lilt child processes with the new options off, each state after
+  a 60 s settle: hidden fresh 245.4 MB working set / 110.3 MB private / **43.8
+  MB private working set** (5 processes, 0 WebView2, 0.771% of one core);
+  window open 490.1 / 184.3 / **103.1 MB private WS** (7 processes, 2 WebView2:
+  browser + crashpad, 3.006% of one core); hidden after closing 256.5 / 113.4 /
+  **46.1 MB private WS** (0 WebView2, 0.230% of one core); hidden 3-minute soak
+  259.4 / 116.0 / **48.3 MB private WS** with 0.875 CPU-seconds over 181.1 s
+  (0.483% of one core). `LiltMedia.exe` sat at 30.1–30.9 MB working set /
+  15.2–16.4 MB private bytes and the Node backend at 61.6–64.8 MB working set. All
+  targets are met: dashboard under 120 MB (103.1), tray under 55 MB after the
+  soak (48.3), tray CPU under 1% (0.483%), helper about 30–31 MB, and fresh tray
+  at 43.8 MB. With the mini-player visible the host process has stayed around
   34–37 MB private in testing. `scripts/benchmark.mjs` (`npm run benchmark`)
   reproduces the table in `build/benchmark.json`. The single-process mode is
   outside Edge's normal supported architecture; Lilt mitigates that by only
@@ -1234,9 +1340,23 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   helper, LRC parsing, Discord IPC, logging, local SQLite statistics through
   `node:sqlite`, updater) uses Node built-ins, the .NET Framework that ships
   with Windows, and Windows APIs. A PowerShell fallback for SMTC remains for
-  source/dev runs. The only embedded third-party pieces are Microsoft's
-  WebView2 SDK loader DLLs (see `THIRD-PARTY-NOTICES.txt`). Dev dependencies are
-  only the bundler, packager, type definitions and `typescript`.
+  source/dev runs. On Linux the only native piece is the small C/GIO MPRIS
+  helper linked to the system GLib/GIO; there are still no npm runtime
+  dependencies. The Windows package embeds Microsoft's WebView2 SDK loader DLLs
+  (see `THIRD-PARTY-NOTICES.txt`); the Linux package embeds Node and includes
+  its licence, with GLib/GIO supplied by the system.
+- **Linux is a browser-dashboard port, not a second GUI stack.** It reuses the
+  same Node backend, dashboard UI, Discord Unix-socket IPC, lyrics, artwork,
+  statistics and backups. A small C/GIO helper (`lilt-media`) reads MPRIS from
+  Spotify over D-Bus and is selected automatically on Linux; the Linux package
+  is a Node SEA binary plus that helper and a shell launcher, with XDG autostart
+  and a per-user `.desktop` entry. It deliberately does not ship Electron,
+  WebKit/GTK bindings or a duplicate native widget host. The Windows window/tray,
+  mini-player, notifications, global shortcuts and in-app self-update are not
+  part of the Linux build; update checks link to the release page. The Linux
+  path is exercised in Ubuntu CI (unit tests, mock MPRIS integration helper test,
+  package build and packaged-api smoke test) rather than on physical Linux
+  hardware.
 - **Assets as text.** `src/main.ts` imports the HTML, CSS, dashboard script and
   logo as strings (esbuild `text` loader). `server.ts` just serves the
   `DashboardAssets` it is given, which keeps it testable under plain Node and
@@ -1264,13 +1384,13 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   finishing mid-song never steals a lyric's slot.
 - **Seeking is local and explicit, and stays synced.** The dashboard's slider
   posts a target position to the local server; the backend validates it against
-  the current track and asks Spotify's own Windows media session to move. A
-  refused or failed seek returns a `UserError` and leaves the local playback
-  snapshot unchanged. A successful seek jumps the snapshot and lyric
-  immediately, and `LocalPlayer` ignores stale pre-seek SMTC samples until
-  Spotify publishes the new timeline, so the clock cannot snap back after a
-  scrub. The same helper handles play/pause, next and previous, reporting which
-  buttons Spotify has enabled in the current session.
+  the current track and asks Spotify's media session to move (SMTC on Windows,
+  MPRIS `SetPosition` on Linux). A refused or failed seek returns a `UserError`
+  and leaves the local playback snapshot unchanged. A successful seek jumps the
+  snapshot and lyric immediately, and `LocalPlayer` ignores stale pre-seek
+  samples until Spotify publishes the new timeline, so the clock cannot snap
+  back after a scrub. The same helper handles play/pause, next and previous,
+  reporting which buttons Spotify has enabled in the current session.
 - **Updates are verified, not automatic downloads.** Lilt only checks the
   latest public GitHub release and shows a notification/pill. Downloading is
   explicit, streams to `%LOCALAPPDATA%\Lilt\updates`, verifies the release's
@@ -1278,13 +1398,15 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   file ready, and installing hands the verified exe to the host's `SelfUpdater`,
   which swaps the executable after a
   clean shutdown and relaunches. Settings, statistics and backups are never
-  modified by the updater.
+  modified by the updater. On Linux the update check still reports and links to
+  newer releases, but downloading/installing is manual (`manualOnly`).
 - **No secrets in the browser.** The dashboard receives status booleans and
   errors, never credentials. State-changing routes are same-origin POSTs only.
 - **Local data belongs to the user.** Live files sit in one folder
-  (`LILT_DATA_DIR` or `%APPDATA%\Lilt`), with mirror safety copies in
-  `Documents\Lilt Backups`; replacing `Lilt.exe`, uninstalling it or deleting
-  the data folder does not lose the latest settings or plays. Statistics are
+  (`LILT_DATA_DIR`, `%APPDATA%\Lilt` on Windows or `~/.config/lilt` on Linux),
+  with mirror safety copies in `Documents\Lilt Backups` or
+  `~/.config/lilt-backups`; replacing or uninstalling the app or deleting the
+  data folder does not lose the latest settings or plays. Statistics are
   plain SQLite with a `user_version` schema and a `data-version.json` marker,
   written as playback happens so a crash loses at most a few seconds of the
   current song. Recording can be switched off, and reset is scoped so statistics
@@ -1293,7 +1415,8 @@ update folder beside an isolated test data folder when `LILT_DATA_DIR` is set.
   cloud sync or analytics.
 - **Local playback has no account surface.** There is no Spotify token, OAuth
   flow, Client ID or login page to leak, expire or revoke. The helper only reads
-  the media session Windows exposes to the current user.
+  the media session the OS exposes to the current user (Windows SMTC or Linux
+  MPRIS over the session D-Bus).
 
 ## Configuration needed from the user
 

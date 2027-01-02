@@ -1,6 +1,6 @@
 {
   "name": "lilt",
-  "version": "2.4.5",
+  "version": "2.5.0",
   "license": "MIT",
   "type": "module",
   "description": "Show the Spotify lyric you're hearing as your Discord status.",

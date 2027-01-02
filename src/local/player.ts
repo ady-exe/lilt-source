@@ -379,10 +379,13 @@ export function defaultPlaybackSource(log?: Log): PlaybackSource {
     return new SmtcProcess({ log });
   }
   if (process.platform === 'linux') {
-    const linuxHelper = helper && existsSync(helper)
-      ? helper
-      : join(dirname(process.execPath), 'lilt-media');
-    if (existsSync(linuxHelper)) {
+    const candidates = [
+      helper && existsSync(helper) ? helper : '',
+      join(dirname(process.execPath), 'lilt-media'),
+      join(process.cwd(), 'build', 'lilt-media'),
+    ];
+    const linuxHelper = candidates.find((candidate) => candidate.length > 0 && existsSync(candidate));
+    if (linuxHelper) {
       return new NativeMediaProcess({ helperPath: linuxHelper, log, platformName: 'Linux' });
     }
     return new UnavailablePlaybackSource(
