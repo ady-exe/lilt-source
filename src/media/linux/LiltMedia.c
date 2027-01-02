@@ -432,6 +432,13 @@ static void execute_command(GDBusConnection *bus, PlayerState *state, const char
     memcpy(action, action_key, action_len);
     action[action_len] = '\0';
 
+    if (g_strcmp0(action, "quit") == 0)
+    {
+        running = 0;
+        send_reply(id, TRUE, NULL);
+        return;
+    }
+
     if (state->player == NULL || state->player[0] == '\0')
     {
         send_reply(id, FALSE, "Spotify is not connected yet. Give it a moment and try again.");
@@ -473,13 +480,6 @@ static void execute_command(GDBusConnection *bus, PlayerState *state, const char
             g_clear_error(&error);
             return;
         }
-        send_reply(id, TRUE, NULL);
-        return;
-    }
-
-    if (g_strcmp0(action, "quit") == 0)
-    {
-        running = 0;
         send_reply(id, TRUE, NULL);
         return;
     }
